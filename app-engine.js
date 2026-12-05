@@ -1,8 +1,9 @@
 /**
- * YapShift Native Three.js 3D Workbench Engine (app-engine.js v33.0)
+ * YapShift Native Three.js 3D Workbench Engine (app-engine.js v33.1)
  * - Phase 1: Shader material cache (anti-leak), background tab pause, real GLB progress, mobile DPR cap
  * - Phase 2A: Real-time Split-Screen Wipe (setScissor dual-pass), independent L/R shader selection,
  *   and offscreen WebGLRenderTarget crossfade (Wireframe -> Clay auto-transition & manual smooth blends)
+ * - Phase 2B: CAD Dynamic Leader Lines (3D-anchored 45° hover callout + anti-overlap full CALLOUTS mode)
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -32,8 +33,6 @@ function easeOutBack(t, overshoot = 1.25) {
 
 /**
  * Offscreen Dual-RenderTarget Crossfade Renderer
- * Smoothly blends between any two shader passes (e.g. Wireframe -> Clay) without depth/alpha artifacts.
- * Active ONLY during the brief crossfade window; zero overhead when idle.
  */
 class SplitCrossfadeRenderer {
   constructor(renderer, cfg) {
@@ -105,7 +104,6 @@ class SplitCrossfadeRenderer {
     const prevScissorTest = this.renderer.getScissorTest();
     const prevClearAlpha = this.renderer.getClearAlpha();
 
-    // Render full-frame offscreen passes without scissor clipping
     this.renderer.setScissorTest(false);
     this.renderer.setClearColor(0x000000, 0);
 
@@ -117,7 +115,6 @@ class SplitCrossfadeRenderer {
     this.renderer.clear(true, true, false);
     renderToFn();
 
-    // Composite blended result back into the active scissor region on main canvas
     this.renderer.setRenderTarget(prevTarget);
     this.renderer.setClearAlpha(prevClearAlpha);
     if (scissorRect) {
@@ -255,6 +252,257 @@ class SilhouetteOutlineRenderer {
 }
 
 /**
+ * Phase 2B: CAD Dynamic Leader Lines & Anti-Overlap Callout System
+ * - Hover Mode: 3D-anchored 45° leader line to floating badge
+ * - All Callouts Mode: Left/Right column split + Y-sort + 1D relaxation + ±24px hysteresis + drawer avoidance
+ */
+const CADLeaderOverlay = {
+  svg: null,
+  labelsRoot: null,
+  pool: [],
+  boundAssetId: null,
+  calloutsEnabled: false,
+  tmpVec: new THREE.Vector3(),
+  tmpCenter: new THREE.Vector3(),
+  svgNS: 'http://www.w3.org/2000/svg',
+
+  init() {
+    this.svg = document.getElementById('cad-leader-svg');
+    this.labelsRoot = document.getElementById('cad-leader-labels');
+  },
+
+  setAllCallouts(enabled) {
+    this.calloutsEnabled = Boolean(enabled);
+    if (!this.calloutsEnabled) this.hideAll();
+  },
+
+  rebuildPool(ctx) {
+    if (!this.svg || !this.labelsRoot) return;
+    this.svg.innerHTML = '';
+    this.labelsRoot.innerHTML = '';
+    this.pool = [];
+    this.boundAssetId = ctx ? ctx.asset.id : null;
+    if (!ctx || ctx.parts.length <= 1) return;
+
+    ctx.parts.forEach((p, idx) => {
+      const g = document.createElementNS(this.svgNS, 'g');
+      g.style.display = 'none';
+
+      const line = document.createElementNS(this.svgNS, 'polyline');
+      line.setAttribute('fill', 'none');
+      line.setAttribute('stroke-width', '1');
+      line.setAttribute('stroke-linecap', 'round');
+      line.setAttribute('stroke-linejoin', 'round');
+
+      const dot = document.createElementNS(this.svgNS, 'circle');
+      dot.setAttribute('r', '2.5');
+
+      const ring = document.createElementNS(this.svgNS, 'circle');
+      ring.setAttribute('r', '5.5');
+      ring.setAttribute('fill', 'none');
+      ring.setAttribute('stroke-width', '0.8');
+
+      g.appendChild(line);
+      g.appendChild(ring);
+      g.appendChild(dot);
+      this.svg.appendChild(g);
+
+      const badge = document.createElement('button');
+      badge.type = 'button';
+      badge.dataset.action = 'isolate-part';
+      badge.dataset.idx = String(idx);
+      badge.className = 'cad-callout-badge pointer-events-auto hidden';
+      badge.innerHTML = `<span class="cad-idx">#${String(idx + 1).padStart(2, '0')}</span><span class="cad-name">${p.name}</span>`;
+      this.labelsRoot.appendChild(badge);
+
+      this.pool.push({ idx, g, line, dot, ring, badge, smoothY: null });
+    });
+  },
+
+  hideAll() {
+    for (let i = 0; i < this.pool.length; i++) {
+      const item = this.pool[i];
+      item.g.style.display = 'none';
+      item.badge.classList.add('hidden');
+      item.badge.classList.remove('is-active');
+    }
+  },
+
+  solveColumnY(items, minY, maxY, minGap) {
+    if (!items.length) return;
+    items.sort((a, b) => a.sy - b.sy);
+    for (let i = 0; i < items.length; i++) {
+      items[i].targetY = Math.max(minY, Math.min(maxY, items[i].sy));
+    }
+    for (let i = 1; i < items.length; i++) {
+      if (items[i].targetY < items[i - 1].targetY + minGap) {
+        items[i].targetY = items[i - 1].targetY + minGap;
+      }
+    }
+    const last = items.length - 1;
+    if (items[last].targetY > maxY) {
+      items[last].targetY = maxY;
+      for (let i = last - 1; i >= 0; i--) {
+        if (items[i].targetY > items[i + 1].targetY - minGap) {
+          items[i].targetY = items[i + 1].targetY - minGap;
+        }
+      }
+    }
+  },
+
+  projectPart(part, camera, w, h) {
+    this.tmpVec.copy(part.localBoxCenter).applyMatrix4(part.mesh.matrixWorld);
+    this.tmpVec.project(camera);
+    if (this.tmpVec.z > 1) return null; // behind camera
+    return {
+      sx: (this.tmpVec.x * 0.5 + 0.5) * w,
+      sy: (-this.tmpVec.y * 0.5 + 0.5) * h
+    };
+  },
+
+  update(ctx, camera, drawerOpen) {
+    if (!this.svg || !this.labelsRoot) return;
+    if (!ctx || !ctx.ready || ctx.parts.length <= 1 || ctx.focusedPartIdx !== null) {
+      this.hideAll();
+      return;
+    }
+
+    if (this.boundAssetId !== ctx.asset.id) {
+      this.rebuildPool(ctx);
+    }
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const hoveredIdx = ctx.hoveredPartIdx;
+
+    // Mode 1: Single Hover 45° CAD Leader Line (default when CALLOUTS is OFF)
+    if (!this.calloutsEnabled) {
+      this.hideAll();
+      if (hoveredIdx === null || !this.pool[hoveredIdx]) return;
+
+      const part = ctx.parts[hoveredIdx];
+      const item = this.pool[hoveredIdx];
+      const proj = this.projectPart(part, camera, w, h);
+      if (!proj) return;
+
+      const rightSafeLimit = drawerOpen && w >= 768 ? w - 360 : w - 40;
+      const goLeft = proj.sx > Math.min(w * 0.55, rightSafeLimit - 180);
+      const dx = goLeft ? -28 : 28;
+      const dy = proj.sy < 120 ? 24 : -24;
+      const elbowX = proj.sx + dx;
+      const elbowY = proj.sy + dy;
+      const endX = elbowX + (goLeft ? -36 : 36);
+
+      item.g.style.display = 'block';
+      item.line.setAttribute('points', `${proj.sx.toFixed(1)},${proj.sy.toFixed(1)} ${elbowX.toFixed(1)},${elbowY.toFixed(1)} ${endX.toFixed(1)},${elbowY.toFixed(1)}`);
+      item.line.setAttribute('stroke', 'rgba(255, 75, 75, 0.92)');
+      item.dot.setAttribute('cx', proj.sx.toFixed(1));
+      item.dot.setAttribute('cy', proj.sy.toFixed(1));
+      item.dot.setAttribute('fill', '#ff4b4b');
+      item.ring.setAttribute('cx', proj.sx.toFixed(1));
+      item.ring.setAttribute('cy', proj.sy.toFixed(1));
+      item.ring.setAttribute('stroke', 'rgba(255, 75, 75, 0.55)');
+
+      item.badge.classList.remove('hidden');
+      item.badge.classList.add('is-active');
+      item.badge.style.transform = goLeft
+        ? `translate3d(${(endX - 6).toFixed(1)}px, ${elbowY.toFixed(1)}px, 0) translate(-100%, -50%)`
+        : `translate3d(${(endX + 6).toFixed(1)}px, ${elbowY.toFixed(1)}px, 0) translate(0%, -50%)`;
+      return;
+    }
+
+    // Mode 2: Full Exploded View Anti-Overlap Callouts
+    this.tmpCenter.set(0, 0, 0).applyMatrix4(ctx.spinPivot.matrixWorld).project(camera);
+    const centerX = (this.tmpCenter.x * 0.5 + 0.5) * w;
+
+    const minY = 92;
+    const maxY = h - 104;
+    const minGap = 28;
+    const maxPerSide = Math.max(4, Math.floor((maxY - minY) / minGap));
+
+    const leftColX = w >= 1024 ? 292 : (w >= 768 ? 268 : 16);
+    const rightColX = (drawerOpen && w >= 768) ? (w - 356) : (w - 28);
+
+    const leftItems = [];
+    const rightItems = [];
+    const hysteresis = 24;
+
+    for (let i = 0; i < ctx.parts.length; i++) {
+      const part = ctx.parts[i];
+      if (!part.mesh.visible) continue;
+      const proj = this.projectPart(part, camera, w, h);
+      if (!proj) continue;
+
+      let side = part.lastSide;
+      if (!side) {
+        side = proj.sx < centerX ? 'left' : 'right';
+      } else if (side === 'left' && proj.sx > centerX + hysteresis) {
+        side = 'right';
+      } else if (side === 'right' && proj.sx < centerX - hysteresis) {
+        side = 'left';
+      }
+      part.lastSide = side;
+
+      const entry = { idx: i, part, sx: proj.sx, sy: proj.sy, volume: part.volume || 1, targetY: proj.sy };
+      if (side === 'left') leftItems.push(entry);
+      else rightItems.push(entry);
+    }
+
+    // Cap per-side labels by part volume if too many parts
+    const capColumn = (arr) => {
+      if (arr.length <= maxPerSide) return arr;
+      arr.sort((a, b) => (b.idx === hoveredIdx ? 1e9 : b.volume) - (a.idx === hoveredIdx ? 1e9 : a.volume));
+      return arr.slice(0, maxPerSide);
+    };
+
+    const finalLeft = capColumn(leftItems);
+    const finalRight = capColumn(rightItems);
+
+    this.solveColumnY(finalLeft, minY, maxY, minGap);
+    this.solveColumnY(finalRight, minY, maxY, minGap);
+
+    this.hideAll();
+
+    const drawSide = (entries, isLeft) => {
+      const colX = isLeft ? leftColX : rightColX;
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i];
+        const item = this.pool[e.idx];
+        if (!item) continue;
+
+        item.smoothY = item.smoothY === null ? e.targetY : item.smoothY + (e.targetY - item.smoothY) * 0.25;
+        const ly = item.smoothY;
+        const isHot = hoveredIdx === e.idx;
+
+        const elbowX = isLeft ? Math.min(e.sx - 18, colX + 24) : Math.max(e.sx + 18, colX - 24);
+
+        item.g.style.display = 'block';
+        item.line.setAttribute('points', `${e.sx.toFixed(1)},${e.sy.toFixed(1)} ${elbowX.toFixed(1)},${ly.toFixed(1)} ${colX.toFixed(1)},${ly.toFixed(1)}`);
+        item.line.setAttribute('stroke', isHot ? 'rgba(255, 75, 75, 0.95)' : 'rgba(244, 244, 245, 0.28)');
+        item.line.setAttribute('stroke-width', isHot ? '1.3' : '0.9');
+
+        item.dot.setAttribute('cx', e.sx.toFixed(1));
+        item.dot.setAttribute('cy', e.sy.toFixed(1));
+        item.dot.setAttribute('fill', isHot ? '#ff4b4b' : 'rgba(244, 244, 245, 0.7)');
+
+        item.ring.setAttribute('cx', e.sx.toFixed(1));
+        item.ring.setAttribute('cy', e.sy.toFixed(1));
+        item.ring.setAttribute('stroke', isHot ? 'rgba(255, 75, 75, 0.55)' : 'rgba(244, 244, 245, 0.16)');
+
+        item.badge.classList.remove('hidden');
+        item.badge.classList.toggle('is-active', isHot);
+        item.badge.style.transform = isLeft
+          ? `translate3d(${(colX - 4).toFixed(1)}px, ${ly.toFixed(1)}px, 0) translate(-100%, -50%)`
+          : `translate3d(${(colX + 4).toFixed(1)}px, ${ly.toFixed(1)}px, 0) translate(0%, -50%)`;
+      }
+    };
+
+    drawSide(finalLeft, true);
+    drawSide(finalRight, false);
+  }
+};
+
+/**
  * Anime.js UI Motion Choreography Helpers
  */
 const MotionFX = {
@@ -309,85 +557,6 @@ const MotionFX = {
       delay: window.anime.stagger(18),
       easing: 'easeOutExpo'
     });
-  }
-};
-
-/**
- * CAD Part-Name Callout System (Native Cursor)
- */
-const CustomCursorHUD = {
-  el: null, idxEl: null, nameEl: null,
-  x: -9999, y: -9999,
-  tx: -9999, ty: -9999,
-  visible: false,
-  lockedPartActive: false,
-
-  init() {
-    if (!window.PortfolioConfig.cursor.enabled) return;
-    this.el = document.getElementById('yapshift-cursor-hud');
-    this.idxEl = document.getElementById('cursor-part-idx');
-    this.nameEl = document.getElementById('cursor-part-name');
-    if (!this.el) return;
-
-    window.addEventListener('mousemove', (e) => {
-      this.setTarget(e.clientX, e.clientY);
-    }, { passive: true });
-
-    document.addEventListener('mouseleave', () => this.hide());
-    requestAnimationFrame(() => this.loop());
-  },
-
-  setTarget(clientX, clientY) {
-    if (!this.el) return;
-    this.tx = clientX;
-    this.ty = clientY;
-    if (!this.visible) {
-      this.x = clientX;
-      this.y = clientY;
-      this.visible = true;
-      this.el.classList.remove('opacity-0');
-    }
-    const flipLimit = window.PortfolioConfig.cursor.flipLeftThresholdPx;
-    this.el.classList.toggle('flip-left', clientX > window.innerWidth - flipLimit);
-  },
-
-  setDragging(active) {
-    if (!this.el) return;
-    if (active) this.unlockPart();
-  },
-
-  lockOnPart(part, idx) {
-    if (!this.el || !part || idx === null) {
-      this.unlockPart();
-      return;
-    }
-    this.lockedPartActive = true;
-    this.idxEl.textContent = `#${String(idx + 1).padStart(2, '0')}`;
-    this.nameEl.textContent = part.name;
-    this.el.classList.add('is-part-lock');
-  },
-
-  unlockPart() {
-    if (!this.el) return;
-    this.lockedPartActive = false;
-    this.el.classList.remove('is-part-lock');
-  },
-
-  hide() {
-    if (!this.el) return;
-    this.visible = false;
-    this.lockedPartActive = false;
-    this.el.classList.remove('is-part-lock');
-    this.el.classList.add('opacity-0');
-  },
-
-  loop() {
-    requestAnimationFrame(() => this.loop());
-    if (!this.visible || !this.el) return;
-    const lerp = window.PortfolioConfig.cursor.followLerp;
-    this.x += (this.tx - this.x) * lerp;
-    this.y += (this.ty - this.y) * lerp;
-    this.el.style.transform = `translate3d(${this.x.toFixed(1)}px, ${this.y.toFixed(1)}px, 0)`;
   }
 };
 
@@ -600,7 +769,7 @@ const AnimeGridStage = {
 };
 
 /**
- * Native Three.js Multi-Asset Engine with Kinetic 3D Physics & Split-Screen Wipe
+ * Native Three.js Multi-Asset Engine with Kinetic 3D Physics, Split-Screen Wipe & CAD Callouts
  */
 class ThreeStudioEngine {
   constructor() {
@@ -612,7 +781,6 @@ class ThreeStudioEngine {
     this.mode = 'radial';
     this.autoSpinEnabled = cfg.turntable.enabledByDefault;
 
-    // Split-Screen Wipe State
     this.splitWipe = {
       enabled: false,
       ratio: swCfg.defaultRatio ?? 0.5,
@@ -620,7 +788,7 @@ class ThreeStudioEngine {
       rightMode: swCfg.initialRightMode || 'wire',
       activeSide: 'right',
       autoTimer: null,
-      fade: null // { side: 'left'|'right', fromMode, toMode, startTime, duration }
+      fade: null
     };
 
     this.initRendererAndScene(cfg);
@@ -722,12 +890,8 @@ class ThreeStudioEngine {
       this.camera.updateProjectionMatrix();
       this.renderer.setPixelRatio(nextDpr);
       this.renderer.setSize(window.innerWidth, window.innerHeight);
-      if (this.outlineRenderer) {
-        this.outlineRenderer.resize(window.innerWidth, window.innerHeight, nextDpr);
-      }
-      if (this.crossfadeRenderer) {
-        this.crossfadeRenderer.resize(window.innerWidth, window.innerHeight, nextDpr);
-      }
+      if (this.outlineRenderer) this.outlineRenderer.resize(window.innerWidth, window.innerHeight, nextDpr);
+      if (this.crossfadeRenderer) this.crossfadeRenderer.resize(window.innerWidth, window.innerHeight, nextDpr);
     });
   }
 
@@ -770,7 +934,6 @@ class ThreeStudioEngine {
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
       this.isDragging = true;
       this.container.classList.add('is-orbiting');
-      CustomCursorHUD.setDragging(true);
       this.clearHover(false);
     });
 
@@ -791,7 +954,6 @@ class ThreeStudioEngine {
       if (!this.isDragging) return;
       this.isDragging = false;
       this.container.classList.remove('is-orbiting');
-      CustomCursorHUD.setDragging(false);
 
       const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
       if (moved <= camCfg.dragClickThresholdPx && e.button === 0) {
@@ -873,6 +1035,20 @@ class ThreeStudioEngine {
           p.hoverSpringPos = 1.0;
           p.hoverSpringVel = 0.0;
           p.explodeProgress = 0.0;
+
+          // Precompute local geometry bounding-box center & volume for ultra-fast CAD leader projection
+          if (p.mesh.geometry) {
+            if (!p.mesh.geometry.boundingBox) p.mesh.geometry.computeBoundingBox();
+            const bb = p.mesh.geometry.boundingBox;
+            p.localBoxCenter = bb ? bb.getCenter(new THREE.Vector3()) : new THREE.Vector3();
+            const sz = bb ? bb.getSize(new THREE.Vector3()) : new THREE.Vector3(1, 1, 1);
+            p.volume = Math.max(1e-6, sz.x * sz.y * sz.z);
+          } else {
+            p.localBoxCenter = new THREE.Vector3();
+            p.volume = 1;
+          }
+          p.lastSide = null;
+
           ctx.meshToPartIdx.set(p.mesh, idx);
           ctx.originalMaterials.set(p.mesh, p.mesh.material);
         });
@@ -992,6 +1168,7 @@ class ThreeStudioEngine {
       p.hoverSpringPos = 1.0;
       p.hoverSpringVel = 0.0;
       p.explodeProgress = 0.0;
+      p.lastSide = null;
     });
 
     ctx.explodeVal = 0;
@@ -1182,9 +1359,6 @@ class ThreeStudioEngine {
     return this.autoSpinEnabled;
   }
 
-  // =========================================================
-  // Phase 2A: Split-Screen Wipe & Smooth Crossfade Controls
-  // =========================================================
   toggleSplitWipe(forceState) {
     const sw = this.splitWipe;
     const swCfg = window.PortfolioConfig.splitWipe || {};
@@ -1239,7 +1413,6 @@ class ThreeStudioEngine {
     const swCfg = window.PortfolioConfig.splitWipe || {};
     if (!sw.enabled) return;
 
-    // Cancel auto Wireframe -> Clay timer if user manually takes control of right side
     if (!isAuto && side === 'right' && sw.autoTimer) {
       clearTimeout(sw.autoTimer);
       sw.autoTimer = null;
@@ -1273,7 +1446,6 @@ class ThreeStudioEngine {
     const ctx = this.activeCtx;
     if (!ctx || !ctx.ready) return;
 
-    // In split mode, bottom shader bar controls whichever side (L/R) is currently active
     if (this.splitWipe.enabled) {
       this.setSplitSideMode(this.splitWipe.activeSide, mode, true, false);
       return;
@@ -1285,9 +1457,6 @@ class ThreeStudioEngine {
     AnimeGridStage.pulseShockwave();
   }
 
-  /**
-   * Fast pointer-swap of cached materials for a given shader mode (zero allocation after first use).
-   */
   applyMaterialPointerForMode(ctx, mode) {
     const themeCfg = window.PortfolioConfig.theme;
 
@@ -1364,9 +1533,6 @@ class ThreeStudioEngine {
     }
   }
 
-  /**
-   * Unified render pass supporting both standard single-view and Split-Screen Wipe with crossfade.
-   */
   renderCurrentFrame(ctx, width, height, now) {
     const sw = this.splitWipe;
     if (!sw.enabled || !ctx || !ctx.ready) {
@@ -1375,7 +1541,6 @@ class ThreeStudioEngine {
       return;
     }
 
-    // Update active crossfade progress
     let fadeSide = null;
     let fadeMix = 0;
     let fadeFrom = null;
@@ -1398,7 +1563,6 @@ class ThreeStudioEngine {
 
     this.renderer.setScissorTest(true);
 
-    // 1. Left Pass
     if (splitPx > 0) {
       const leftRect = { x: 0, y: 0, w: splitPx, h: height };
       if (fadeSide === 'left') {
@@ -1415,7 +1579,6 @@ class ThreeStudioEngine {
       }
     }
 
-    // 2. Right Pass
     if (rightW > 0) {
       const rightRect = { x: splitPx, y: 0, w: rightW, h: height };
       if (fadeSide === 'right') {
@@ -1583,16 +1746,19 @@ class ThreeStudioEngine {
 
     this.controls.update();
 
-    // 1. Render main 3D scene (single view or Split-Screen Wipe)
+    // 1. Render main 3D scene
     this.renderCurrentFrame(ctx, window.innerWidth, window.innerHeight, now);
 
-    // 2. Render X-Ray compatible screen-space silhouette outline across the whole viewport
+    // 2. Render X-Ray compatible silhouette outline
     if (ctx && ctx.ready && ctx.focusedPartIdx === null && ctx.hoveredPartIdx !== null) {
       const hoveredPart = ctx.parts[ctx.hoveredPartIdx];
       if (hoveredPart) {
         this.outlineRenderer.renderOverlay(hoveredPart.mesh, this.camera);
       }
     }
+
+    // 3. Update 3D-anchored CAD leader lines & callout badges
+    CADLeaderOverlay.update(ctx, this.camera, StudioUI.drawerOpen);
   }
 }
 
@@ -1602,12 +1768,12 @@ class ThreeStudioEngine {
 const StudioUI = {
   engine: null,
   currentAssetId: null,
-  drawerOpen: true,
+  drawerOpen: window.innerWidth >= 768,
 
   init() {
     const cfg = window.PortfolioConfig;
     AnimeGridStage.init();
-    CustomCursorHUD.init();
+    CADLeaderOverlay.init();
     this.hydrateBrandAndHero(cfg);
     this.engine = new ThreeStudioEngine();
     this.initCardHighlight();
@@ -1713,8 +1879,8 @@ const StudioUI = {
 
     if (btnSplit) {
       btnSplit.className = sw.enabled
-        ? 'px-2.5 py-1 rounded-lg bg-[#ff4b4b]/25 border border-[#ff4b4b]/60 text-white font-semibold transition flex items-center gap-1.5'
-        : 'px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] border border-transparent transition flex items-center gap-1.5';
+        ? 'px-2.5 py-1 rounded-lg bg-[#ff4b4b]/25 border border-[#ff4b4b]/60 text-white font-semibold transition flex items-center gap-1.5 shrink-0'
+        : 'px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] border border-transparent transition flex items-center gap-1.5 shrink-0';
     }
 
     if (lblL) {
@@ -1729,13 +1895,29 @@ const StudioUI = {
       lblR.classList.toggle('text-white', sw.activeSide === 'right');
     }
 
-    // Highlight bottom shader bar to reflect active side when split is enabled
     if (sw.enabled) {
       const activeMode = sw.activeSide === 'left' ? sw.leftMode : sw.rightMode;
       this.highlightShader(activeMode);
     } else if (this.engine.activeCtx) {
       this.highlightShader(this.engine.activeCtx.shaderMode);
     }
+  },
+
+  updateCalloutsButtonUI(ctx) {
+    const btn = document.getElementById('btn-toggle-callouts');
+    if (!btn) return;
+    const canUse = Boolean(ctx && ctx.parts.length > 1 && ctx.focusedPartIdx === null);
+    if (!canUse && CADLeaderOverlay.calloutsEnabled) {
+      CADLeaderOverlay.setAllCallouts(false);
+    }
+    btn.disabled = !canUse;
+    btn.classList.toggle('opacity-30', !canUse);
+    btn.classList.toggle('pointer-events-none', !canUse);
+
+    const on = CADLeaderOverlay.calloutsEnabled && canUse;
+    btn.className = on
+      ? 'px-2.5 py-1 rounded-lg bg-[#ff4b4b]/25 border border-[#ff4b4b]/60 text-white font-semibold transition flex items-center gap-1.5 shrink-0'
+      : `px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] border border-transparent transition flex items-center gap-1.5 shrink-0 ${!canUse ? 'opacity-30 pointer-events-none' : ''}`;
   },
 
   syncExplodeDockAvailability(ctx) {
@@ -1751,6 +1933,7 @@ const StudioUI = {
       group.classList.toggle('pointer-events-none', disabled);
       group.title = isIsolated ? 'Explosion disabled during single-part focus' : '';
     }
+    this.updateCalloutsButtonUI(ctx);
   },
 
   updateFocusExitBar(ctx) {
@@ -1898,7 +2081,7 @@ const StudioUI = {
     AnimeGridStage.setExplodeProgress(0);
     AnimeGridStage.setAccent(window.PortfolioConfig.theme.accentRGB);
     this.updateFocusExitBar(null);
-    CustomCursorHUD.unlockPart();
+    CADLeaderOverlay.setAllCallouts(false);
   },
 
   selectAsset(id) {
@@ -1988,14 +2171,11 @@ const StudioUI = {
     });
 
     EventBus.on('engine:isolation-updated', (ctx) => {
-      CustomCursorHUD.unlockPart();
       this.renderSubpartList(ctx, false);
     });
 
-    EventBus.on('engine:hover-updated', ({ idx, part, fromList }) => {
+    EventBus.on('engine:hover-updated', ({ idx, fromList }) => {
       if (!fromList) this.syncSidebarHoverState(idx);
-      if (part && idx !== null) CustomCursorHUD.lockOnPart(part, idx);
-      else CustomCursorHUD.unlockPart();
     });
 
     EventBus.on('engine:ready', (ctx) => {
@@ -2008,6 +2188,7 @@ const StudioUI = {
       MotionFX.animateCounter(document.getElementById('spec-parts'), Math.max(1, ctx.parts.length));
       document.getElementById('spec-collision-badge').textContent = ctx.collisionBadge;
 
+      CADLeaderOverlay.rebuildPool(ctx);
       this.renderSubpartList(ctx, true);
     });
   },
@@ -2040,6 +2221,19 @@ const StudioUI = {
       });
     }
 
+    // Sync hover from CAD callout badges back to 3D silhouette & sidebar
+    const cadLabels = document.getElementById('cad-leader-labels');
+    if (cadLabels) {
+      cadLabels.addEventListener('mouseover', (e) => {
+        const badge = e.target.closest('[data-action="isolate-part"]');
+        if (badge) this.engine.hoverPart(parseInt(badge.dataset.idx, 10), false);
+      });
+      cadLabels.addEventListener('mouseout', (e) => {
+        const badge = e.target.closest('[data-action="isolate-part"]');
+        if (badge) this.engine.clearHover(false);
+      });
+    }
+
     document.body.addEventListener('click', (e) => {
       if (!e.target.closest('#split-wipe-line')) closeSplitMenus();
 
@@ -2054,6 +2248,13 @@ const StudioUI = {
       if (act === 'recenter') this.engine.recenter();
       if (act === 'screenshot') this.engine.exportScreenshot();
       if (act === 'toggle-split') this.engine.toggleSplitWipe();
+
+      if (act === 'toggle-callouts') {
+        const ctx = this.engine.activeCtx;
+        if (!ctx || ctx.parts.length <= 1 || ctx.focusedPartIdx !== null) return;
+        CADLeaderOverlay.setAllCallouts(!CADLeaderOverlay.calloutsEnabled);
+        this.updateCalloutsButtonUI(ctx);
+      }
 
       if (act === 'split-open-menu') {
         const side = btn.dataset.side;
