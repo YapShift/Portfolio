@@ -7,6 +7,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>YAPSHIFT — Kinetic 3D Industrial & Technical Art Portfolio</title>
+
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.min.js"></script>
 
@@ -447,31 +448,57 @@
     </div>
   </footer>
 
-  <!-- Load config first, hydrate contact modal & mobile drawer, then boot Three.js engine -->
+  <!-- 标准顺序加载：先同步加载 config.js，再加载 ES Module 引擎 -->
+  <script src="./config.js?v=32.2"></script>
+  <script type="module" src="./app-engine.js?v=32.2"></script>
+
   <script>
-    (function bootStudio() {
-      const bust = Date.now();
-      const cfgScript = document.createElement('script');
-      cfgScript.src = './config.js?t=' + bust;
-      cfgScript.onload = () => {
-        initContactModal();
-        initMobileDrawer();
-
-        const modScript = document.createElement('script');
-        modScript.type = 'module';
-        modScript.src = './app-engine.js?t=' + bust;
-        document.body.appendChild(modScript);
-      };
-      document.body.appendChild(cfgScript);
-
-      function initMobileDrawer() {
-        if (window.innerWidth < 768) {
-          const panel = document.getElementById('drawer-panel');
-          const btn = document.getElementById('btn-toggle-drawer');
-          if (panel) panel.classList.add('translate-x-[120%]', 'opacity-0', 'pointer-events-none');
-          if (btn) btn.className = 'px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition flex items-center gap-1.5';
-        }
+    window.addEventListener('DOMContentLoaded', () => {
+      // 1. 移动端默认收起右侧 SPECS 抽屉
+      if (window.innerWidth < 768) {
+        const panel = document.getElementById('drawer-panel');
+        const btn = document.getElementById('btn-toggle-drawer');
+        if (panel) panel.classList.add('translate-x-[120%]', 'opacity-0', 'pointer-events-none');
+        if (btn) btn.className = 'px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition flex items-center gap-1.5';
       }
 
-      function initContactModal() {
-        const c = window.PortfolioConfig && window.PortfolioConfig.conta
+      // 2. 初始化 Contact 弹窗
+      const c = window.PortfolioConfig && window.PortfolioConfig.contact;
+      const modal = document.getElementById('contact-modal');
+      const openBtn = document.getElementById('btn-open-contact');
+      const closeBtn = document.getElementById('btn-close-contact');
+      const copyBtn = document.getElementById('btn-copy-email');
+      if (!c || !modal) return;
+
+      document.getElementById('contact-role').textContent = c.role || '';
+      document.getElementById('contact-location').textContent = c.location || '';
+      document.getElementById('contact-bio').textContent = c.bio || '';
+      document.getElementById('contact-email').textContent = c.email || '';
+
+      document.getElementById('contact-software').innerHTML = (c.software || [])
+        .map(s => `<span class="text-[10px] font-mono px-2 py-0.5 rounded bg-white/[0.05] border border-white/[0.08] text-zinc-300">${s}</span>`)
+        .join('');
+
+      document.getElementById('contact-links').innerHTML = (c.links || [])
+        .filter(l => l.url)
+        .map(l => `<a href="${l.url}" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-[11px] font-mono text-zinc-200 hover:text-white transition">${l.label} ↗</a>`)
+        .join('');
+
+      const close = () => modal.classList.add('hidden');
+      if (openBtn) openBtn.addEventListener('click', () => modal.classList.remove('hidden'));
+      if (closeBtn) closeBtn.addEventListener('click', close);
+      modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
+      window.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+
+      if (copyBtn && c.email) {
+        copyBtn.addEventListener('click', () => {
+          navigator.clipboard.writeText(c.email).then(() => {
+            copyBtn.textContent = 'Copied';
+            setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1600);
+          });
+        });
+      }
+    });
+  </script>
+</body>
+</html>
