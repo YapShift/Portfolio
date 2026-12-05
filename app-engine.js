@@ -1,12 +1,8 @@
 /**
- * YapShift Native Three.js 3D Workbench Engine (app-engine.js v32.2)
- * - X-Ray compatible Screen-Space Silhouette Mask Outline (zero interior bleed, zero hard-edge cracks)
- * - Anime.js-inspired 3D model kinetic choreography (staggered spring assembly, elastic wave explosion,
- *   spring hover micro-pop, subtle weightless levitation)
- * - Explosion controls strictly locked during Single-Part Focus Mode
- * - High-contrast dark-studio lighting & matte titanium tint for untextured white GLB meshes
- * - Phase 1 Upgrades: Shader material cache (anti-leak), background tab pause, real GLB progress,
- *   mobile DPR cap, and first-interaction hint dismissal
+ * YapShift Native Three.js 3D Workbench Engine (app-engine.js v33.0)
+ * - Phase 1: Shader material cache (anti-leak), background tab pause, real GLB progress, mobile DPR cap
+ * - Phase 2A: Real-time Split-Screen Wipe (setScissor dual-pass), independent L/R shader selection,
+ *   and offscreen WebGLRenderTarget crossfade (Wireframe -> Clay auto-transition & manual smooth blends)
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -25,15 +21,119 @@ function easeOutCubic(t) {
   return 1 - Math.pow(1 - t, 3);
 }
 
+function easeInOutCubic(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
 function easeOutBack(t, overshoot = 1.25) {
   const c3 = overshoot + 1;
   return 1 + c3 * Math.pow(t - 1, 3) + overshoot * Math.pow(t - 1, 2);
 }
 
 /**
- * Offscreen Silhouette Mask Outline Renderer (Fixed for Three.js r170):
- * - Disables `matrixWorldAutoUpdate` on maskScene & maskMesh so copied worldMatrix is preserved verbatim
- * - Disables frustum culling & tone mapping on mask pass for pixel-accurate, X-Ray safe contours
+ * Offscreen Dual-RenderTarget Crossfade Renderer
+ * Smoothly blends between any two shader passes (e.g. Wireframe -> Clay) without depth/alpha artifacts.
+ * Active ONLY during the brief crossfade window; zero overhead when idle.
+ */
+class SplitCrossfadeRenderer {
+  constructor(renderer, cfg) {
+    this.renderer = renderer;
+    const capDpr = window.innerWidth < 768 ? Math.min(cfg.renderer.maxPixelRatio, 1.5) : cfg.renderer.maxPixelRatio;
+    const dpr = Math.min(window.devicePixelRatio || 1, capDpr);
+    const w = Math.max(1, Math.floor(window.innerWidth * dpr));
+    const h = Math.max(1, Math.floor(window.innerHeight * dpr));
+
+    const rtOpts = {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      depthBuffer: true,
+      stencilBuffer: false
+    };
+    this.rtA = new THREE.WebGLRenderTarget(w, h, rtOpts);
+    this.rtB = new THREE.WebGLRenderTarget(w, h, rtOpts);
+
+    this.quadScene = new THREE.Scene();
+    this.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+    this.quadMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tFrom: { value: this.rtA.texture },
+        tTo:   { value: this.rtB.texture },
+        uMix:  { value: 0.0 }
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tFrom;
+        uniform sampler2D tTo;
+        uniform float uMix;
+        varying vec2 vUv;
+
+        void main() {
+          vec4 cA = texture2D(tFrom, vUv);
+          vec4 cB = texture2D(tTo, vUv);
+          gl_FragColor = mix(cA, cB, uMix);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false
+    });
+
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.quadMat);
+    quad.frustumCulled = false;
+    this.quadScene.add(quad);
+  }
+
+  resize(width, height, pixelRatio) {
+    const rw = Math.max(1, Math.floor(width * pixelRatio));
+    const rh = Math.max(1, Math.floor(height * pixelRatio));
+    this.rtA.setSize(rw, rh);
+    this.rtB.setSize(rw, rh);
+  }
+
+  renderCrossfade(renderFromFn, renderToFn, mixT, scissorRect) {
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevScissorTest = this.renderer.getScissorTest();
+    const prevClearAlpha = this.renderer.getClearAlpha();
+
+    // Render full-frame offscreen passes without scissor clipping
+    this.renderer.setScissorTest(false);
+    this.renderer.setClearColor(0x000000, 0);
+
+    this.renderer.setRenderTarget(this.rtA);
+    this.renderer.clear(true, true, false);
+    renderFromFn();
+
+    this.renderer.setRenderTarget(this.rtB);
+    this.renderer.clear(true, true, false);
+    renderToFn();
+
+    // Composite blended result back into the active scissor region on main canvas
+    this.renderer.setRenderTarget(prevTarget);
+    this.renderer.setClearAlpha(prevClearAlpha);
+    if (scissorRect) {
+      this.renderer.setScissorTest(true);
+      this.renderer.setScissor(scissorRect.x, scissorRect.y, scissorRect.w, scissorRect.h);
+    } else {
+      this.renderer.setScissorTest(prevScissorTest);
+    }
+
+    this.quadMat.uniforms.uMix.value = mixT;
+    this.renderer.render(this.quadScene, this.quadCam);
+  }
+}
+
+/**
+ * Offscreen Silhouette Mask Outline Renderer (Three.js r170)
  */
 class SilhouetteOutlineRenderer {
   constructor(renderer, cfg) {
@@ -51,7 +151,6 @@ class SilhouetteOutlineRenderer {
       stencilBuffer: false
     });
 
-    // CRITICAL in Three.js r170: disable matrixWorldAutoUpdate so renderer never overwrites copied matrixWorld
     this.maskScene = new THREE.Scene();
     this.maskScene.matrixWorldAutoUpdate = false;
 
@@ -95,15 +194,13 @@ class SilhouetteOutlineRenderer {
 
         void main() {
           float center = texture2D(tMask, vUv).r;
-          // Strictly discard interior pixels so X-Ray transparency has zero red bleed-through
           if (center > 0.5) discard;
 
           vec2 r = uTexelSize * uOutlinePx;
           float maxN = 0.0;
 
-          // 12-tap smooth circular dilation for razor-sharp, anti-aliased outer contour
           for (int i = 0; i < 12; i++) {
-            float angle = float(i) * 0.52359878; // 30 deg steps
+            float angle = float(i) * 0.52359878;
             vec2 offset = vec2(cos(angle), sin(angle)) * r;
             maxN = max(maxN, texture2D(tMask, vUv + offset).r);
           }
@@ -143,13 +240,11 @@ class SilhouetteOutlineRenderer {
     const prevAutoClear = this.renderer.autoClear;
     const prevClearAlpha = this.renderer.getClearAlpha();
 
-    // 1. Render pure white binary silhouette mask offscreen
     this.renderer.setRenderTarget(this.maskRT);
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.clear(true, true, false);
     this.renderer.render(this.maskScene, camera);
 
-    // 2. Composite crisp outer silhouette onto main canvas
     this.renderer.setRenderTarget(prevTarget);
     this.renderer.autoClear = false;
     this.renderer.render(this.compositeScene, this.compositeCam);
@@ -218,7 +313,7 @@ const MotionFX = {
 };
 
 /**
- * Exclusive Tactical Cursor Follower & Linked CAD Part-Name Callout System
+ * CAD Part-Name Callout System (Native Cursor)
  */
 const CustomCursorHUD = {
   el: null, idxEl: null, nameEl: null,
@@ -236,8 +331,6 @@ const CustomCursorHUD = {
 
     window.addEventListener('mousemove', (e) => {
       this.setTarget(e.clientX, e.clientY);
-      const isCtrl = Boolean(e.target.closest('button, a, input, [data-action]'));
-      this.el.classList.toggle('is-interactive', isCtrl && !this.lockedPartActive);
     }, { passive: true });
 
     document.addEventListener('mouseleave', () => this.hide());
@@ -260,7 +353,6 @@ const CustomCursorHUD = {
 
   setDragging(active) {
     if (!this.el) return;
-    this.el.classList.toggle('is-dragging', active);
     if (active) this.unlockPart();
   },
 
@@ -272,7 +364,6 @@ const CustomCursorHUD = {
     this.lockedPartActive = true;
     this.idxEl.textContent = `#${String(idx + 1).padStart(2, '0')}`;
     this.nameEl.textContent = part.name;
-    this.el.classList.remove('is-interactive');
     this.el.classList.add('is-part-lock');
   },
 
@@ -286,7 +377,7 @@ const CustomCursorHUD = {
     if (!this.el) return;
     this.visible = false;
     this.lockedPartActive = false;
-    this.el.classList.remove('is-part-lock', 'is-interactive', 'is-dragging');
+    this.el.classList.remove('is-part-lock');
     this.el.classList.add('opacity-0');
   },
 
@@ -509,20 +600,33 @@ const AnimeGridStage = {
 };
 
 /**
- * Native Three.js Multi-Asset Engine with Kinetic 3D Physics
+ * Native Three.js Multi-Asset Engine with Kinetic 3D Physics & Split-Screen Wipe
  */
 class ThreeStudioEngine {
   constructor() {
     const cfg = window.PortfolioConfig;
+    const swCfg = cfg.splitWipe || {};
     this.container = document.getElementById('webgl-viewport');
     this.cache = new Map();
     this.activeAssetId = null;
     this.mode = 'radial';
     this.autoSpinEnabled = cfg.turntable.enabledByDefault;
 
+    // Split-Screen Wipe State
+    this.splitWipe = {
+      enabled: false,
+      ratio: swCfg.defaultRatio ?? 0.5,
+      leftMode: swCfg.defaultLeftMode || 'rendered',
+      rightMode: swCfg.initialRightMode || 'wire',
+      activeSide: 'right',
+      autoTimer: null,
+      fade: null // { side: 'left'|'right', fromMode, toMode, startTime, duration }
+    };
+
     this.initRendererAndScene(cfg);
     this.initLoaders(cfg);
     this.outlineRenderer = new SilhouetteOutlineRenderer(this.renderer, cfg);
+    this.crossfadeRenderer = new SplitCrossfadeRenderer(this.renderer, cfg);
     this.bindViewportEvents();
 
     this.camTween = null;
@@ -544,13 +648,6 @@ class ThreeStudioEngine {
 
     this.raycaster = new THREE.Raycaster();
     this.pointerNDC = new THREE.Vector2();
-
-    this.telemetryEl = {
-      az: document.getElementById('telemetry-az'),
-      el: document.getElementById('telemetry-el'),
-      dist: document.getElementById('telemetry-dist')
-    };
-    this.lastTelemetryTs = 0;
 
     this.animate();
   }
@@ -577,14 +674,12 @@ class ThreeStudioEngine {
 
     this.scene = new THREE.Scene();
 
-    // Balanced dark-studio IBL environment (prevents washed-out white look)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.envRenderTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
     this.scene.environment = this.envRenderTarget.texture;
     this.scene.environmentIntensity = rCfg.envIntensity;
     pmrem.dispose();
 
-    // High-contrast 3-point industrial studio light rig
     this.lightRig = new THREE.Group();
     const keyLight = new THREE.DirectionalLight(0xfff4e8, rCfg.keyLightIntensity);
     keyLight.position.set(4.5, 6.5, 4.5);
@@ -630,6 +725,9 @@ class ThreeStudioEngine {
       if (this.outlineRenderer) {
         this.outlineRenderer.resize(window.innerWidth, window.innerHeight, nextDpr);
       }
+      if (this.crossfadeRenderer) {
+        this.crossfadeRenderer.resize(window.innerWidth, window.innerHeight, nextDpr);
+      }
     });
   }
 
@@ -640,10 +738,6 @@ class ThreeStudioEngine {
     this.gltfLoader.setDRACOLoader(draco);
   }
 
-  /**
-   * Detect default untextured pure-white GLB materials and give them a refined
-   * matte titanium-grey studio base so bevels & shadows remain crisp instead of blinding white.
-   */
   refineUntexturedWhiteMaterials(root) {
     const rCfg = window.PortfolioConfig.renderer;
     if (!rCfg.untexturedTintHex) return;
@@ -772,7 +866,6 @@ class ThreeStudioEngine {
         ctx.verts = stats.verts;
         asset.loadedPolys = stats.tris;
 
-        // Precompute per-part spring state & radial wave order for Anime.js kinetic choreography
         const maxRadial = Math.max(1e-4, ...ctx.parts.map(p => p.radialDelta.length()));
         ctx.parts.forEach((p, idx) => {
           p.origScale = p.mesh.scale.clone();
@@ -826,7 +919,6 @@ class ThreeStudioEngine {
     return ctx;
   }
 
-  // Trigger Anime.js-inspired staggered elastic assembly entrance on the 3D parts
   triggerModelAssemblyEntrance(ctx) {
     const mCfg = window.PortfolioConfig.modelMotion;
     if (!mCfg.assemblyEntranceEnabled || !ctx || !ctx.ready) return;
@@ -956,7 +1048,6 @@ class ThreeStudioEngine {
 
   explode(percent, adjustCam = true, durationMs = 0) {
     const ctx = this.activeCtx;
-    // Strictly disable explosion while inspecting an isolated single part
     if (!ctx || !ctx.ready || ctx.parts.length <= 1 || ctx.focusedPartIdx !== null) return;
 
     this.assemblyTween = null;
@@ -1021,7 +1112,6 @@ class ThreeStudioEngine {
       return;
     }
 
-    // Cancel any in-flight explosion or assembly animation before isolating
     this.explodeTween = null;
     this.assemblyTween = null;
 
@@ -1034,8 +1124,6 @@ class ThreeStudioEngine {
 
     this.clearHover(false);
     ctx.focusedPartIdx = idx;
-
-    // Reset spinPivot levitation smoothly to 0 so isolated part sits dead-center
     ctx.spinPivot.position.y = 0;
 
     ctx.parts.forEach((p, i) => {
@@ -1094,18 +1182,114 @@ class ThreeStudioEngine {
     return this.autoSpinEnabled;
   }
 
+  // =========================================================
+  // Phase 2A: Split-Screen Wipe & Smooth Crossfade Controls
+  // =========================================================
+  toggleSplitWipe(forceState) {
+    const sw = this.splitWipe;
+    const swCfg = window.PortfolioConfig.splitWipe || {};
+    const nextEnabled = typeof forceState === 'boolean' ? forceState : !sw.enabled;
+
+    if (sw.autoTimer) {
+      clearTimeout(sw.autoTimer);
+      sw.autoTimer = null;
+    }
+    sw.fade = null;
+    sw.enabled = nextEnabled;
+
+    if (sw.enabled) {
+      sw.leftMode = swCfg.defaultLeftMode || 'rendered';
+      sw.rightMode = swCfg.initialRightMode || 'wire';
+      sw.activeSide = 'right';
+      AnimeGridStage.pulseShockwave();
+
+      const autoTarget = swCfg.autoSwitchToMode || 'clay';
+      const autoDelay = swCfg.autoSwitchDelayMs ?? 1400;
+      if (autoTarget && autoTarget !== sw.rightMode) {
+        sw.autoTimer = setTimeout(() => {
+          sw.autoTimer = null;
+          if (sw.enabled) {
+            this.setSplitSideMode('right', autoTarget, true, true);
+          }
+        }, autoDelay);
+      }
+    } else {
+      const ctx = this.activeCtx;
+      if (ctx && ctx.ready) {
+        this.applyShaderModeToContext(ctx, ctx.shaderMode);
+      }
+    }
+
+    EventBus.emit('engine:split-updated', { ...sw });
+    return sw.enabled;
+  }
+
+  setSplitRatio(ratio) {
+    this.splitWipe.ratio = Math.max(0.05, Math.min(0.95, ratio));
+  }
+
+  setSplitActiveSide(side) {
+    if (side !== 'left' && side !== 'right') return;
+    this.splitWipe.activeSide = side;
+    EventBus.emit('engine:split-updated', { ...this.splitWipe });
+  }
+
+  setSplitSideMode(side, mode, withFade = true, isAuto = false) {
+    const sw = this.splitWipe;
+    const swCfg = window.PortfolioConfig.splitWipe || {};
+    if (!sw.enabled) return;
+
+    // Cancel auto Wireframe -> Clay timer if user manually takes control of right side
+    if (!isAuto && side === 'right' && sw.autoTimer) {
+      clearTimeout(sw.autoTimer);
+      sw.autoTimer = null;
+    }
+
+    const currentMode = side === 'left' ? sw.leftMode : sw.rightMode;
+    if (currentMode === mode) {
+      EventBus.emit('engine:split-updated', { ...sw });
+      return;
+    }
+
+    if (withFade) {
+      sw.fade = {
+        side,
+        fromMode: currentMode,
+        toMode: mode,
+        startTime: performance.now(),
+        duration: swCfg.crossfadeDurationMs ?? 750
+      };
+    } else {
+      sw.fade = null;
+    }
+
+    if (side === 'left') sw.leftMode = mode;
+    else sw.rightMode = mode;
+
+    EventBus.emit('engine:split-updated', { ...sw });
+  }
+
   setShading(mode) {
     const ctx = this.activeCtx;
     if (!ctx || !ctx.ready) return;
+
+    // In split mode, bottom shader bar controls whichever side (L/R) is currently active
+    if (this.splitWipe.enabled) {
+      this.setSplitSideMode(this.splitWipe.activeSide, mode, true, false);
+      return;
+    }
+
     this.applyShaderModeToContext(ctx, mode);
     const shaderDef = window.PortfolioConfig.theme.shaders.find(s => s.id === mode);
     if (shaderDef) AnimeGridStage.setAccent(shaderDef.rgb);
     AnimeGridStage.pulseShockwave();
   }
 
-  applyShaderModeToContext(ctx, mode) {
+  /**
+   * Fast pointer-swap of cached materials for a given shader mode (zero allocation after first use).
+   */
+  applyMaterialPointerForMode(ctx, mode) {
     const themeCfg = window.PortfolioConfig.theme;
-    ctx.shaderMode = mode;
 
     if (mode === 'rendered') {
       ctx.parts.forEach(p => {
@@ -1165,6 +1349,11 @@ class ThreeStudioEngine {
     });
   }
 
+  applyShaderModeToContext(ctx, mode) {
+    ctx.shaderMode = mode;
+    this.applyMaterialPointerForMode(ctx, mode);
+  }
+
   rotateLight(deg) {
     const rad = THREE.MathUtils.degToRad(parseFloat(deg) || 0);
     const ctx = this.activeCtx;
@@ -1173,6 +1362,77 @@ class ThreeStudioEngine {
     if (this.scene.environmentRotation) {
       this.scene.environmentRotation.y = rad;
     }
+  }
+
+  /**
+   * Unified render pass supporting both standard single-view and Split-Screen Wipe with crossfade.
+   */
+  renderCurrentFrame(ctx, width, height, now) {
+    const sw = this.splitWipe;
+    if (!sw.enabled || !ctx || !ctx.ready) {
+      this.renderer.setScissorTest(false);
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
+    // Update active crossfade progress
+    let fadeSide = null;
+    let fadeMix = 0;
+    let fadeFrom = null;
+    let fadeTo = null;
+
+    if (sw.fade) {
+      const rawT = Math.min(1, (now - sw.fade.startTime) / Math.max(1, sw.fade.duration));
+      if (rawT >= 1) {
+        sw.fade = null;
+      } else {
+        fadeSide = sw.fade.side;
+        fadeMix = easeInOutCubic(rawT);
+        fadeFrom = sw.fade.fromMode;
+        fadeTo = sw.fade.toMode;
+      }
+    }
+
+    const splitPx = Math.round(width * sw.ratio);
+    const rightW = Math.max(0, width - splitPx);
+
+    this.renderer.setScissorTest(true);
+
+    // 1. Left Pass
+    if (splitPx > 0) {
+      const leftRect = { x: 0, y: 0, w: splitPx, h: height };
+      if (fadeSide === 'left') {
+        this.crossfadeRenderer.renderCrossfade(
+          () => { this.applyMaterialPointerForMode(ctx, fadeFrom); this.renderer.render(this.scene, this.camera); },
+          () => { this.applyMaterialPointerForMode(ctx, fadeTo);   this.renderer.render(this.scene, this.camera); },
+          fadeMix,
+          leftRect
+        );
+      } else {
+        this.renderer.setScissor(0, 0, splitPx, height);
+        this.applyMaterialPointerForMode(ctx, sw.leftMode);
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
+
+    // 2. Right Pass
+    if (rightW > 0) {
+      const rightRect = { x: splitPx, y: 0, w: rightW, h: height };
+      if (fadeSide === 'right') {
+        this.crossfadeRenderer.renderCrossfade(
+          () => { this.applyMaterialPointerForMode(ctx, fadeFrom); this.renderer.render(this.scene, this.camera); },
+          () => { this.applyMaterialPointerForMode(ctx, fadeTo);   this.renderer.render(this.scene, this.camera); },
+          fadeMix,
+          rightRect
+        );
+      } else {
+        this.renderer.setScissor(splitPx, 0, rightW, height);
+        this.applyMaterialPointerForMode(ctx, sw.rightMode);
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
+
+    this.renderer.setScissorTest(false);
   }
 
   exportScreenshot() {
@@ -1191,7 +1451,7 @@ class ThreeStudioEngine {
 
     const prevBg = this.scene.background;
     this.scene.background = new THREE.Color(rCfg.screenshotBgHex);
-    this.renderer.render(this.scene, this.camera);
+    this.renderCurrentFrame(ctx, rCfg.screenshotWidth, rCfg.screenshotHeight, performance.now());
     const dataUrl = this.renderer.domElement.toDataURL('image/png');
 
     this.scene.background = prevBg;
@@ -1206,25 +1466,10 @@ class ThreeStudioEngine {
     a.click();
   }
 
-  updateCameraTelemetry(now) {
-    if (now - this.lastTelemetryTs < 80 || !this.telemetryEl.az) return;
-    this.lastTelemetryTs = now;
-    const offset = this.camera.position.clone().sub(this.controls.target);
-    const dist = offset.length();
-    const az = ((THREE.MathUtils.radToDeg(Math.atan2(offset.x, offset.z)) % 360) + 360) % 360;
-    const el = THREE.MathUtils.radToDeg(Math.asin(Math.max(-1, Math.min(1, offset.y / (dist || 1)))));
-
-    this.telemetryEl.az.textContent = `${String(Math.round(az)).padStart(3, '0')}°`;
-    this.telemetryEl.el.textContent = `${el >= 0 ? '+' : '-'}${String(Math.abs(Math.round(el))).padStart(2, '0')}°`;
-    this.telemetryEl.dist.textContent = dist.toFixed(2);
-  }
-
-  // Spring physics for hovered part micro-pop & staggered assembly/explosion animations
   updateKineticModelEffects(ctx, dt, now) {
     if (!ctx || !ctx.ready) return;
     const mCfg = window.PortfolioConfig.modelMotion;
 
-    // 1. Staggered Elastic Assembly Entrance
     if (this.assemblyTween && this.assemblyTween.ctx === ctx) {
       const tw = this.assemblyTween;
       let allDone = true;
@@ -1236,7 +1481,6 @@ class ThreeStudioEngine {
         const eased = clamped > 0 ? easeOutBack(clamped, 1.35) : 0;
         const s = Math.max(0.01, eased);
         p.mesh.scale.copy(p.origScale).multiplyScalar(s);
-        // Subtle radial fly-in settling cleanly into origPos
         p.mesh.position.copy(p.origPos).addScaledVector(p.radialDelta, (1 - Math.min(1, eased)) * tw.dropOffset);
       });
       if (allDone) {
@@ -1249,7 +1493,6 @@ class ThreeStudioEngine {
       return;
     }
 
-    // 2. Staggered Elastic Wave Explosion
     if (this.explodeTween && this.explodeTween.ctx === ctx) {
       const tw = this.explodeTween;
       const isLinear = this.mode === 'linear';
@@ -1257,7 +1500,6 @@ class ThreeStudioEngine {
       let allDone = true;
 
       ctx.parts.forEach((p, idx) => {
-        // Expand outer-first; reassemble inner-first for natural mechanical feel
         const order = isReassembling ? p.staggerOrder : (1 - p.staggerOrder);
         const delay = order * tw.staggerSpan;
         const rawT = (now - tw.startTime - delay) / tw.duration;
@@ -1278,7 +1520,6 @@ class ThreeStudioEngine {
       }
     }
 
-    // 3. Spring-Damped Hover Scale Micro-Pop (only when not isolated)
     const k = mCfg.hoverSpringStiffness;
     const c = mCfg.hoverSpringDamping;
     ctx.parts.forEach((p, idx) => {
@@ -1298,7 +1539,6 @@ class ThreeStudioEngine {
       }
     });
 
-    // 4. Weightless Studio Levitation (pauses smoothly when isolated)
     if (mCfg.idleFloatEnabled && ctx.spinPivot) {
       const targetY = ctx.focusedPartIdx === null
         ? Math.sin(this.elapsedTime * mCfg.idleFloatSpeed) * mCfg.idleFloatAmplitude
@@ -1342,12 +1582,11 @@ class ThreeStudioEngine {
     }
 
     this.controls.update();
-    this.updateCameraTelemetry(now);
 
-    // 1. Render main 3D scene
-    this.renderer.render(this.scene, this.camera);
+    // 1. Render main 3D scene (single view or Split-Screen Wipe)
+    this.renderCurrentFrame(ctx, window.innerWidth, window.innerHeight, now);
 
-    // 2. Render X-Ray compatible screen-space silhouette outline ONLY if a part is hovered
+    // 2. Render X-Ray compatible screen-space silhouette outline across the whole viewport
     if (ctx && ctx.ready && ctx.focusedPartIdx === null && ctx.hoveredPartIdx !== null) {
       const hoveredPart = ctx.parts[ctx.hoveredPartIdx];
       if (hoveredPart) {
@@ -1370,10 +1609,11 @@ const StudioUI = {
     AnimeGridStage.init();
     CustomCursorHUD.init();
     this.hydrateBrandAndHero(cfg);
-    MotionFX.playHeroEntrance();
     this.engine = new ThreeStudioEngine();
     this.initCardHighlight();
     this.renderShaderBar(cfg.theme.shaders);
+    this.renderSplitMenus(cfg.theme.shaders);
+    this.bindSplitDrag();
     this.bindEvents();
     this.bindBus();
     this.engine.preloadAll(cfg.assets);
@@ -1408,7 +1648,96 @@ const StudioUI = {
     presetBtn.textContent = `${cfg.explosion.presetPercent}%`;
   },
 
-  // Lock/unlock explosion dock controls based on single-mesh OR single-part focus isolation
+  renderSplitMenus(shaders) {
+    const buildItems = (side) => shaders.map(s => `
+      <button data-action="split-pick" data-side="${side}" data-mode="${s.id}" class="w-full text-left px-2.5 py-1.5 rounded-md text-[10px] font-mono text-zinc-300 hover:bg-white/10 hover:text-white transition">
+        ${s.label}
+      </button>
+    `).join('');
+
+    const menuL = document.getElementById('split-menu-left');
+    const menuR = document.getElementById('split-menu-right');
+    if (menuL) menuL.innerHTML = buildItems('left');
+    if (menuR) menuR.innerHTML = buildItems('right');
+  },
+
+  bindSplitDrag() {
+    const handle = document.getElementById('split-wipe-handle');
+    const line = document.getElementById('split-wipe-line');
+    if (!handle || !line) return;
+
+    let dragging = false;
+
+    const updateFromX = (clientX) => {
+      const ratio = Math.max(0.05, Math.min(0.95, clientX / window.innerWidth));
+      this.engine.setSplitRatio(ratio);
+      line.style.left = `${(ratio * 100).toFixed(2)}%`;
+    };
+
+    const onDown = (e) => {
+      dragging = true;
+      this.engine.controls.enabled = false;
+      handle.setPointerCapture(e.pointerId);
+      e.stopPropagation();
+    };
+
+    const onMove = (e) => {
+      if (!dragging) return;
+      updateFromX(e.clientX);
+    };
+
+    const onUp = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      this.engine.controls.enabled = true;
+      try { handle.releasePointerCapture(e.pointerId); } catch (_) {}
+    };
+
+    handle.addEventListener('pointerdown', onDown);
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+  },
+
+  updateSplitUI(sw) {
+    const overlay = document.getElementById('split-wipe-overlay');
+    const line = document.getElementById('split-wipe-line');
+    const btnSplit = document.getElementById('btn-toggle-split');
+    const lblL = document.getElementById('split-label-left');
+    const lblR = document.getElementById('split-label-right');
+    const shaders = window.PortfolioConfig.theme.shaders;
+    const labelOf = (id) => (shaders.find(s => s.id === id)?.label || id).toUpperCase();
+
+    if (overlay) overlay.classList.toggle('hidden', !sw.enabled);
+    if (line) line.style.left = `${(sw.ratio * 100).toFixed(2)}%`;
+
+    if (btnSplit) {
+      btnSplit.className = sw.enabled
+        ? 'px-2.5 py-1 rounded-lg bg-[#ff4b4b]/25 border border-[#ff4b4b]/60 text-white font-semibold transition flex items-center gap-1.5'
+        : 'px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] border border-transparent transition flex items-center gap-1.5';
+    }
+
+    if (lblL) {
+      lblL.innerHTML = `<span class="text-zinc-500">L ·</span> <span>${labelOf(sw.leftMode)}</span> <span class="text-zinc-500">▾</span>`;
+      lblL.classList.toggle('border-[#ff4b4b]/70', sw.activeSide === 'left');
+      lblL.classList.toggle('text-white', sw.activeSide === 'left');
+    }
+
+    if (lblR) {
+      lblR.innerHTML = `<span class="text-zinc-500">R ·</span> <span>${labelOf(sw.rightMode)}</span> <span class="text-zinc-500">▾</span>`;
+      lblR.classList.toggle('border-[#ff4b4b]/70', sw.activeSide === 'right');
+      lblR.classList.toggle('text-white', sw.activeSide === 'right');
+    }
+
+    // Highlight bottom shader bar to reflect active side when split is enabled
+    if (sw.enabled) {
+      const activeMode = sw.activeSide === 'left' ? sw.leftMode : sw.rightMode;
+      this.highlightShader(activeMode);
+    } else if (this.engine.activeCtx) {
+      this.highlightShader(this.engine.activeCtx.shaderMode);
+    }
+  },
+
   syncExplodeDockAvailability(ctx) {
     const isSingleMesh = !ctx || ctx.parts.length <= 1;
     const isIsolated = Boolean(ctx && ctx.focusedPartIdx !== null);
@@ -1516,7 +1845,7 @@ const StudioUI = {
 
     if (!ctx || ctx.parts.length <= 1) {
       if (resetBtn) resetBtn.classList.add('hidden');
-      listEl.innerHTML = `<div class="p-2.5 rounded-lg bg-white/[0.02] border border-white/[0.06] text-zinc-500">Merged single-mesh asset. Use bottom shader modes to inspect wireframe topology and normal baking.</div>`;
+      listEl.innerHTML = `<div class="p-2.5 rounded-lg bg-white/[0.02] border border-white/[0.06] text-zinc-500">Merged single-mesh asset. Use bottom shader modes or Split Wipe to inspect topology and normal baking.</div>`;
       return;
     }
 
@@ -1555,8 +1884,8 @@ const StudioUI = {
   setExplodeModeUI(mode) {
     this.engine.mode = mode;
     const isRadial = mode === 'radial';
-    document.getElementById('btn-mode-radial').className = isRadial ? 'px-2.5 py-1 rounded-md bg-white/12 text-white font-medium transition' : 'px-2.5 py-1 rounded-md text-zinc-500 hover:text-zinc-200 transition';
-    document.getElementById('btn-mode-linear').className = !isRadial ? 'px-2.5 py-1 rounded-md bg-white/12 text-white font-medium transition' : 'px-2.5 py-1 rounded-md text-zinc-500 hover:text-zinc-200 transition';
+    document.getElementById('btn-mode-radial').className = isRadial ? 'px-2 md:px-2.5 py-1 rounded-md bg-white/12 text-white font-medium transition' : 'px-2 md:px-2.5 py-1 rounded-md text-zinc-500 hover:text-zinc-200 transition';
+    document.getElementById('btn-mode-linear').className = !isRadial ? 'px-2 md:px-2.5 py-1 rounded-md bg-white/12 text-white font-medium transition' : 'px-2 md:px-2.5 py-1 rounded-md text-zinc-500 hover:text-zinc-200 transition';
   },
 
   resetAllUIControls() {
@@ -1648,6 +1977,10 @@ const StudioUI = {
       if (hint) hint.classList.add('opacity-0', 'pointer-events-none');
     });
 
+    EventBus.on('engine:split-updated', (sw) => {
+      this.updateSplitUI(sw);
+    });
+
     EventBus.on('engine:error', (msg) => {
       document.getElementById('loading-spinner').classList.add('hidden');
       document.getElementById('loading-text').textContent = `${msg} — Place exported .glb in /models/ and run via local server or GitHub Pages.`;
@@ -1681,10 +2014,17 @@ const StudioUI = {
 
   bindEvents() {
     const expCfg = window.PortfolioConfig.explosion;
+    const closeSplitMenus = () => {
+      document.getElementById('split-menu-left')?.classList.add('hidden');
+      document.getElementById('split-menu-right')?.classList.add('hidden');
+    };
 
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.engine.activeCtx && this.engine.activeCtx.focusedPartIdx !== null) {
-        this.engine.exitFocusMode();
+      if (e.key === 'Escape') {
+        closeSplitMenus();
+        if (this.engine.activeCtx && this.engine.activeCtx.focusedPartIdx !== null) {
+          this.engine.exitFocusMode();
+        }
       }
     });
 
@@ -1701,6 +2041,8 @@ const StudioUI = {
     }
 
     document.body.addEventListener('click', (e) => {
+      if (!e.target.closest('#split-wipe-line')) closeSplitMenus();
+
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
       const act = btn.dataset.action;
@@ -1711,6 +2053,24 @@ const StudioUI = {
       if (act === 'toggle-drawer') this.toggleDrawer();
       if (act === 'recenter') this.engine.recenter();
       if (act === 'screenshot') this.engine.exportScreenshot();
+      if (act === 'toggle-split') this.engine.toggleSplitWipe();
+
+      if (act === 'split-open-menu') {
+        const side = btn.dataset.side;
+        const menu = document.getElementById(`split-menu-${side}`);
+        const other = document.getElementById(`split-menu-${side === 'left' ? 'right' : 'left'}`);
+        if (other) other.classList.add('hidden');
+        if (menu) menu.classList.toggle('hidden');
+        this.engine.setSplitActiveSide(side);
+      }
+
+      if (act === 'split-pick') {
+        const side = btn.dataset.side;
+        const mode = btn.dataset.mode;
+        this.engine.setSplitActiveSide(side);
+        this.engine.setSplitSideMode(side, mode, true, false);
+        closeSplitMenus();
+      }
 
       if (act === 'toggle-orbit') {
         const on = this.engine.toggleAutoSpin();
