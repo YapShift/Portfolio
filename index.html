@@ -7,7 +7,6 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>YAPSHIFT — Kinetic 3D Industrial & Technical Art Portfolio</title>
-
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.min.js"></script>
 
@@ -143,9 +142,7 @@
       color: #ffffff;
     }
 
-    /* =========================================================
-       CAD Part-Name Callout (Native Cursor, Zero Lag Reticle)
-       ========================================================= */
+    /* CAD Part-Name Callout */
     #yapshift-cursor-hud {
       position: fixed;
       top: 0;
@@ -155,7 +152,6 @@
       will-change: transform, opacity;
       transition: opacity 0.14s ease;
     }
-
     .cursor-callout {
       position: absolute;
       top: 0;
@@ -166,12 +162,10 @@
       opacity: 0;
       transition: opacity 0.14s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
     }
-
     #yapshift-cursor-hud.is-part-lock .cursor-callout {
       opacity: 1;
       transform: translateY(-50%) translateX(0);
     }
-
     #yapshift-cursor-hud.flip-left .cursor-callout {
       left: auto;
       right: 16px;
@@ -181,14 +175,12 @@
     #yapshift-cursor-hud.is-part-lock.flip-left .cursor-callout {
       transform: translateY(-50%) translateX(0);
     }
-
     .cursor-leader-line {
       width: 18px;
       height: 1px;
       background: linear-gradient(90deg, var(--accent), rgba(255, 75, 75, 0.45));
       flex-shrink: 0;
     }
-
     .cursor-badge {
       background: rgba(12, 12, 16, 0.94);
       border: 1px solid rgba(255, 75, 75, 0.65);
@@ -213,7 +205,35 @@
   <!-- Native Fullscreen Three.js WebGL Viewport -->
   <div id="webgl-viewport" class="fixed inset-0 w-full h-full z-10"></div>
 
-  <!-- CAD Part-Name Callout (Only visible when hovering a 3D part; ready for Phase 2 Leader Lines) -->
+  <!-- =========================================================
+       Phase 2A: Real-Time Split-Screen Wipe Overlay
+       ========================================================= -->
+  <div id="split-wipe-overlay" class="hidden fixed inset-0 z-[15] pointer-events-none">
+    <div id="split-wipe-line" class="absolute top-0 bottom-0 w-[1px] bg-gradient-to-b from-transparent via-[#ff4b4b]/80 to-transparent" style="left: 50%;">
+      <!-- Top Left / Right Independent Shader Selectors -->
+      <div class="absolute top-20 left-1/2 -translate-x-1/2 flex items-center gap-3 pointer-events-auto">
+        <div class="relative">
+          <button id="split-label-left" data-action="split-open-menu" data-side="left" class="arch-panel px-2.5 py-1 rounded-full text-[10px] font-mono text-zinc-200 hover:text-white transition whitespace-nowrap flex items-center gap-1">
+            <span class="text-zinc-500">L ·</span> <span>PBR</span> <span class="text-zinc-500">▾</span>
+          </button>
+          <div id="split-menu-left" class="hidden absolute right-0 mt-1.5 w-28 arch-panel rounded-xl p-1 flex flex-col gap-0.5 z-40"></div>
+        </div>
+        <div class="relative">
+          <button id="split-label-right" data-action="split-open-menu" data-side="right" class="arch-panel px-2.5 py-1 rounded-full text-[10px] font-mono text-zinc-200 hover:text-white transition whitespace-nowrap flex items-center gap-1">
+            <span class="text-zinc-500">R ·</span> <span>WIREFRAME</span> <span class="text-zinc-500">▾</span>
+          </button>
+          <div id="split-menu-right" class="hidden absolute left-0 mt-1.5 w-28 arch-panel rounded-xl p-1 flex flex-col gap-0.5 z-40"></div>
+        </div>
+      </div>
+
+      <!-- Center Drag Handle -->
+      <div id="split-wipe-handle" style="touch-action: none;" class="pointer-events-auto absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[#0b0b0e]/90 border border-[#ff4b4b]/80 shadow-[0_0_20px_rgba(255,75,75,0.35)] flex items-center justify-center text-[11px] font-mono text-white cursor-ew-resize hover:scale-110 transition-transform">
+        ◂▸
+      </div>
+    </div>
+  </div>
+
+  <!-- CAD Part-Name Callout -->
   <div id="yapshift-cursor-hud" class="opacity-0" style="transform: translate3d(-9999px, -9999px, 0);">
     <div class="cursor-callout">
       <div class="cursor-leader-line"></div>
@@ -233,9 +253,7 @@
     </button>
   </div>
 
-  <!-- =========================================================
-       STAGE 01: On-Demand Intro / About Overlay (Hidden by default)
-       ========================================================= -->
+  <!-- STAGE 01: On-Demand Intro / About Overlay (Hidden by default) -->
   <div id="hero-overlay" class="hidden opacity-0 pointer-events-none fixed inset-0 z-50 flex flex-col justify-between p-8 md:p-12 bg-[#0b0b0e]/92 backdrop-blur-sm transition-all duration-500">
     <div class="hero-stagger flex items-center justify-between border-b border-white/[0.08] pb-5">
       <div class="flex items-center gap-3">
@@ -277,9 +295,7 @@
     </div>
   </div>
 
-  <!-- =========================================================
-       CONTACT / ABOUT MODAL
-       ========================================================= -->
+  <!-- CONTACT / ABOUT MODAL -->
   <div id="contact-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
     <div class="arch-panel rounded-2xl w-full max-w-md p-6 space-y-5 relative">
       <div class="flex items-start justify-between">
@@ -310,9 +326,7 @@
     </div>
   </div>
 
-  <!-- =========================================================
-       STAGE 02: Fullscreen 3D Workbench HUD
-       ========================================================= -->
+  <!-- STAGE 02: Fullscreen 3D Workbench HUD -->
   <div id="loading-overlay" class="fixed inset-0 z-[18] bg-[#0b0b0e]/82 flex flex-col items-center justify-center gap-3 transition-opacity duration-300 opacity-0 pointer-events-none px-6 text-center">
     <div id="loading-spinner" class="w-7 h-7 border-[1.5px] border-[#ff4b4b] border-t-transparent rounded-full animate-spin"></div>
     <div id="loading-text" class="text-[11px] font-mono tracking-[0.18em] text-zinc-400">LOADING GLB MODEL</div>
@@ -421,7 +435,7 @@
     </div>
   </aside>
 
-  <!-- First-Visit Subtle Interaction Hint (Auto-fades on first drag or click) -->
+  <!-- First-Visit Subtle Interaction Hint -->
   <div id="viewport-hint" class="fixed bottom-20 left-1/2 -translate-x-1/2 z-20 pointer-events-none text-[10px] font-mono tracking-wider text-zinc-400/80 whitespace-nowrap transition-opacity duration-500 hidden sm:block">
     Drag to Orbit · Scroll to Zoom · Click Part to Isolate · Double-Click to Reset
   </div>
@@ -429,6 +443,12 @@
   <!-- Bottom-Center Floating Control Dock -->
   <footer class="hud-stagger fixed bottom-4 md:bottom-6 left-1/2 -translate-x-1/2 z-20 arch-panel rounded-2xl px-3 md:px-4 py-2 md:py-2.5 flex items-center gap-3 md:gap-4 max-w-[95vw] overflow-x-auto">
     <div id="shader-toolbar" class="flex items-center gap-1 text-[11px] font-mono shrink-0"></div>
+
+    <!-- Split-Screen Wipe Toggle -->
+    <button id="btn-toggle-split" data-action="toggle-split" class="px-2.5 py-1 rounded-lg text-[11px] font-mono text-zinc-400 hover:text-white hover:bg-white/[0.06] border border-transparent transition flex items-center gap-1.5 shrink-0" title="Toggle Real-Time Split-Screen Shader Comparison">
+      <span>◧</span>
+      <span>SPLIT</span>
+    </button>
 
     <div class="w-[1px] h-4 bg-white/10 shrink-0"></div>
 
@@ -449,12 +469,11 @@
   </footer>
 
   <!-- 标准顺序加载：先同步加载 config.js，再加载 ES Module 引擎 -->
-  <script src="./config.js?v=32.2"></script>
-  <script type="module" src="./app-engine.js?v=32.2"></script>
+  <script src="./config.js?v=33.0"></script>
+  <script type="module" src="./app-engine.js?v=33.0"></script>
 
   <script>
     window.addEventListener('DOMContentLoaded', () => {
-      // 1. 移动端默认收起右侧 SPECS 抽屉
       if (window.innerWidth < 768) {
         const panel = document.getElementById('drawer-panel');
         const btn = document.getElementById('btn-toggle-drawer');
@@ -462,7 +481,6 @@
         if (btn) btn.className = 'px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition flex items-center gap-1.5';
       }
 
-      // 2. 初始化 Contact 弹窗
       const c = window.PortfolioConfig && window.PortfolioConfig.contact;
       const modal = document.getElementById('contact-modal');
       const openBtn = document.getElementById('btn-open-contact');
