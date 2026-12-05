@@ -32,11 +32,6 @@
       --accent: #ff4b4b;
       --accent-soft: rgba(255, 75, 75, 0.14);
       --text-primary: #f4f4f5;
-
-      /* Exclusive Anime.js-inspired precision SVG hardware cursors */
-      --cursor-default: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23f4f4f5' stroke-width='1.35'%3E%3Cpath d='M12 4v5M12 15v5M4 12h5M15 12h5' stroke-opacity='0.9'/%3E%3C/g%3E%3Ccircle cx='12' cy='12' r='1.6' fill='%23ff4b4b'/%3E%3C/svg%3E") 12 12, crosshair;
-      --cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M12 5l7 7-7 7-7-7z' fill='rgba(255,75,75,0.2)' stroke='%23ff4b4b' stroke-width='1.5'/%3E%3Ccircle cx='12' cy='12' r='1.8' fill='%23ffffff'/%3E%3C/svg%3E") 12 12, pointer;
-      --cursor-grabbing: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='6' fill='rgba(255,75,75,0.16)' stroke='%23ff4b4b' stroke-width='1.5' stroke-dasharray='3 2'/%3E%3Ccircle cx='12' cy='12' r='2' fill='%23ffffff'/%3E%3C/svg%3E") 12 12, grabbing;
     }
 
     * { box-sizing: border-box; }
@@ -50,22 +45,21 @@
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
       color: var(--text-primary);
       user-select: none;
-      cursor: var(--cursor-default);
       -webkit-font-smoothing: antialiased;
     }
 
     button, a, input[type="range"], [data-action] {
-      cursor: var(--cursor-pointer) !important;
+      cursor: pointer;
     }
 
     #webgl-viewport canvas {
       display: block;
       width: 100%;
       height: 100%;
-      cursor: var(--cursor-default);
+      cursor: grab;
     }
     #webgl-viewport.is-orbiting canvas {
-      cursor: var(--cursor-grabbing);
+      cursor: grabbing;
     }
 
     .font-display { font-family: 'Space Grotesk', sans-serif; }
@@ -128,7 +122,7 @@
       background: #ffffff;
       border: 2px solid var(--accent);
       box-shadow: 0 0 10px rgba(255, 75, 75, 0.5);
-      cursor: var(--cursor-pointer);
+      cursor: pointer;
       transition: transform 0.15s ease;
     }
     input[type="range"].arch-slider::-webkit-slider-thumb:hover {
@@ -149,7 +143,7 @@
     }
 
     /* =========================================================
-       Exclusive Tactical Cursor Follower & Linked CAD Callout
+       CAD Part-Name Callout (Native Cursor, Zero Lag Reticle)
        ========================================================= */
     #yapshift-cursor-hud {
       position: fixed;
@@ -158,56 +152,7 @@
       z-index: 9999;
       pointer-events: none;
       will-change: transform, opacity;
-      transition: opacity 0.16s ease;
-    }
-
-    .cursor-reticle {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 22px;
-      height: 22px;
-      margin-left: -11px;
-      margin-top: -11px;
-      border-radius: 50%;
-      border: 1px solid rgba(244, 244, 245, 0.28);
-      transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-                  height 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-                  margin 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-                  border-radius 0.2s ease,
-                  border-color 0.2s ease,
-                  background-color 0.2s ease,
-                  transform 0.22s ease;
-    }
-
-    #yapshift-cursor-hud.is-interactive .cursor-reticle {
-      width: 32px;
-      height: 32px;
-      margin-left: -16px;
-      margin-top: -16px;
-      border-color: rgba(255, 75, 75, 0.75);
-      background-color: rgba(255, 75, 75, 0.06);
-    }
-
-    #yapshift-cursor-hud.is-dragging .cursor-reticle {
-      width: 36px;
-      height: 36px;
-      margin-left: -18px;
-      margin-top: -18px;
-      border-color: rgba(255, 75, 75, 0.9);
-      border-style: dashed;
-    }
-
-    #yapshift-cursor-hud.is-part-lock .cursor-reticle {
-      width: 26px;
-      height: 26px;
-      margin-left: -13px;
-      margin-top: -13px;
-      border-radius: 4px;
-      border-color: var(--accent);
-      background-color: rgba(255, 75, 75, 0.14);
-      box-shadow: 0 0 18px rgba(255, 75, 75, 0.4);
-      transform: rotate(45deg);
+      transition: opacity 0.14s ease;
     }
 
     .cursor-callout {
@@ -267,9 +212,8 @@
   <!-- Native Fullscreen Three.js WebGL Viewport -->
   <div id="webgl-viewport" class="fixed inset-0 w-full h-full z-10"></div>
 
-  <!-- Exclusive Tactical Cursor & Linked CAD Part-Name Callout -->
+  <!-- CAD Part-Name Callout (Only visible when hovering a 3D part; ready for Phase 2 Leader Lines) -->
   <div id="yapshift-cursor-hud" class="opacity-0" style="transform: translate3d(-9999px, -9999px, 0);">
-    <div class="cursor-reticle"></div>
     <div class="cursor-callout">
       <div class="cursor-leader-line"></div>
       <div class="cursor-badge font-mono text-[11px]">
@@ -289,9 +233,9 @@
   </div>
 
   <!-- =========================================================
-       STAGE 01: Kinetic Showreel Intro Overlay
+       STAGE 01: On-Demand Intro / About Overlay (Hidden by default)
        ========================================================= -->
-  <div id="hero-overlay" class="fixed inset-0 z-50 flex flex-col justify-between p-8 md:p-12 bg-[#0b0b0e]/84 transition-all duration-500">
+  <div id="hero-overlay" class="hidden opacity-0 pointer-events-none fixed inset-0 z-50 flex flex-col justify-between p-8 md:p-12 bg-[#0b0b0e]/92 backdrop-blur-sm transition-all duration-500">
     <div class="hero-stagger flex items-center justify-between border-b border-white/[0.08] pb-5">
       <div class="flex items-center gap-3">
         <span class="w-2 h-2 rounded-full bg-[#ff4b4b] shadow-[0_0_10px_#ff4b4b]"></span>
@@ -310,7 +254,7 @@
     <div class="max-w-4xl mx-auto w-full my-auto space-y-10">
       <div class="space-y-4 text-center">
         <div id="hero-badges" class="hero-stagger inline-flex items-center gap-2.5 px-3.5 py-1 rounded-full border border-white/10 bg-white/[0.03] text-[10px] font-mono tracking-[0.2em] text-zinc-400 uppercase"></div>
-        <h1 class="hero-stagger font-display text-5xl md:text-7xl font-semibold tracking-[-0.03em] text-white leading-[1.02]">
+        <h1 class="hero-stagger font-display text-4xl md:text-7xl font-semibold tracking-[-0.03em] text-white leading-[1.02]">
           <span id="hero-headline">Precision 3D Assets</span><span class="text-[#ff4b4b]">.</span>
         </h1>
         <p id="hero-desc" class="hero-stagger max-w-xl mx-auto text-sm text-zinc-400 leading-relaxed"></p>
@@ -320,7 +264,7 @@
 
       <div class="hero-stagger flex justify-center pt-2">
         <button data-action="close-hero" class="cta-monolith px-8 py-3.5 rounded-full text-xs font-mono font-semibold tracking-[0.15em] uppercase flex items-center gap-3">
-          <span>Enter Workbench</span>
+          <span>Return to Workbench</span>
           <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
         </button>
       </div>
@@ -333,6 +277,39 @@
   </div>
 
   <!-- =========================================================
+       CONTACT / ABOUT MODAL
+       ========================================================= -->
+  <div id="contact-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+    <div class="arch-panel rounded-2xl w-full max-w-md p-6 space-y-5 relative">
+      <div class="flex items-start justify-between">
+        <div>
+          <div class="text-[10px] font-mono text-[#ff4b4b] tracking-widest uppercase">Contact &amp; Profile</div>
+          <h3 id="contact-role" class="font-display text-lg font-semibold text-white mt-1">3D Modeler</h3>
+          <div id="contact-location" class="text-[11px] font-mono text-zinc-500 mt-0.5"></div>
+        </div>
+        <button id="btn-close-contact" class="text-zinc-400 hover:text-white text-xs font-mono px-2 py-1 rounded border border-white/10 hover:border-white/25 transition">ESC</button>
+      </div>
+
+      <p id="contact-bio" class="text-xs text-zinc-400 leading-relaxed"></p>
+
+      <div class="space-y-1.5">
+        <div class="text-[10px] font-mono text-zinc-500 tracking-widest uppercase">Pipeline &amp; Tools</div>
+        <div id="contact-software" class="flex flex-wrap gap-1.5"></div>
+      </div>
+
+      <div class="space-y-2 pt-1 border-t border-white/[0.08]">
+        <div class="flex items-center justify-between rounded-xl bg-white/[0.03] border border-white/[0.08] px-3.5 py-2.5">
+          <span id="contact-email" class="text-xs font-mono text-zinc-200 truncate"></span>
+          <button id="btn-copy-email" class="ml-3 shrink-0 px-2.5 py-1 rounded-md bg-[#ff4b4b]/20 hover:bg-[#ff4b4b]/35 text-[#ff8585] text-[10px] font-mono font-semibold uppercase transition">
+            Copy
+          </button>
+        </div>
+        <div id="contact-links" class="flex flex-wrap gap-2"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
        STAGE 02: Fullscreen 3D Workbench HUD
        ========================================================= -->
   <div id="loading-overlay" class="fixed inset-0 z-[18] bg-[#0b0b0e]/82 flex flex-col items-center justify-center gap-3 transition-opacity duration-300 opacity-0 pointer-events-none px-6 text-center">
@@ -340,16 +317,21 @@
     <div id="loading-text" class="text-[11px] font-mono tracking-[0.18em] text-zinc-400">LOADING GLB MODEL</div>
   </div>
 
-  <!-- Top-Left: Brand & Asset Switcher -->
-  <aside class="hud-stagger fixed top-6 left-6 z-20 w-64 flex flex-col gap-2.5">
-    <div class="arch-panel rounded-xl px-4 py-3 flex items-center justify-between">
-      <div class="flex items-center gap-2.5">
+  <!-- Top-Left: Brand, Intro, Contact & Asset Switcher -->
+  <aside class="hud-stagger fixed top-4 left-4 md:top-6 md:left-6 z-20 w-56 md:w-64 flex flex-col gap-2.5">
+    <div class="arch-panel rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
         <span class="w-2 h-2 rounded-full bg-[#ff4b4b] shadow-[0_0_8px_#ff4b4b]"></span>
         <span id="top-brand-name" class="font-display text-sm font-semibold tracking-[0.18em] text-white">YAPSHIFT</span>
       </div>
-      <button data-action="open-hero" class="text-[10px] font-mono text-zinc-400 hover:text-white px-2 py-0.5 rounded border border-white/10 hover:border-white/25 transition">
-        INTRO
-      </button>
+      <div class="flex items-center gap-1.5">
+        <button data-action="open-hero" class="text-[10px] font-mono text-zinc-400 hover:text-white px-2 py-0.5 rounded border border-white/10 hover:border-white/25 transition">
+          ABOUT
+        </button>
+        <button id="btn-open-contact" class="text-[10px] font-mono text-[#ff8585] hover:text-white px-2 py-0.5 rounded border border-[#ff4b4b]/40 bg-[#ff4b4b]/10 hover:bg-[#ff4b4b]/25 transition">
+          CONTACT
+        </button>
+      </div>
     </div>
 
     <div class="arch-panel rounded-xl p-2.5 flex flex-col gap-1.5">
@@ -361,19 +343,9 @@
     </div>
   </aside>
 
-  <!-- Bottom-Left: Live Anime.js-style Camera Telemetry Readout -->
-  <div class="hud-stagger fixed bottom-6 left-6 z-20 hidden lg:flex items-center gap-3 arch-panel rounded-xl px-3.5 py-2 text-[10px] font-mono text-zinc-400">
-    <span class="w-1.5 h-1.5 rounded-full bg-[#ff4b4b]"></span>
-    <span>AZ <b id="telemetry-az" class="text-zinc-200 ml-0.5">000°</b></span>
-    <span class="text-zinc-700">|</span>
-    <span>EL <b id="telemetry-el" class="text-zinc-200 ml-0.5">+00°</b></span>
-    <span class="text-zinc-700">|</span>
-    <span>DIST <b id="telemetry-dist" class="text-zinc-200 ml-0.5">3.20</b></span>
-  </div>
-
   <!-- Top-Right: Turntable, HDRI Light, Recenter, Capture & Inspector Toggle -->
-  <div class="hud-stagger fixed top-6 right-6 z-20 flex items-center gap-2">
-    <div class="arch-panel rounded-xl px-3 py-1.5 flex items-center gap-3 text-[11px] font-mono">
+  <div class="hud-stagger fixed top-4 right-4 md:top-6 md:right-6 z-20 flex items-center gap-2">
+    <div class="hidden md:flex arch-panel rounded-xl px-3 py-1.5 items-center gap-3 text-[11px] font-mono">
       <button id="btn-orbit" data-action="toggle-orbit" class="flex items-center gap-1.5 text-zinc-200 hover:text-white transition" title="In-place model turntable (pauses while moving camera, auto-resumes)">
         <span class="w-1.5 h-1.5 rounded-full bg-[#ff4b4b]"></span>
         <span>SPIN: ON</span>
@@ -391,9 +363,9 @@
     <div class="arch-panel rounded-xl p-1 flex items-center gap-1 text-[11px] font-mono">
       <button data-action="recenter" class="px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition flex items-center gap-1.5" title="Reset camera framing">
         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
-        <span>RESET</span>
+        <span class="hidden sm:inline">RESET</span>
       </button>
-      <button data-action="screenshot" class="px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition flex items-center gap-1.5" title="Export 1080p PNG render">
+      <button data-action="screenshot" class="hidden sm:flex px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition items-center gap-1.5" title="Export 1080p PNG render">
         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3"/></svg>
         <span>SHOT</span>
       </button>
@@ -405,7 +377,7 @@
   </div>
 
   <!-- Right Floating Inspector Drawer -->
-  <aside id="drawer-panel" class="hud-stagger fixed top-20 right-6 bottom-24 z-20 w-[332px] arch-panel rounded-2xl p-4 flex flex-col gap-4 overflow-y-auto transition-all duration-300">
+  <aside id="drawer-panel" class="hud-stagger fixed top-16 md:top-20 right-4 md:right-6 bottom-24 z-20 w-[300px] md:w-[320px] arch-panel rounded-2xl p-4 flex flex-col gap-4 overflow-y-auto transition-all duration-300">
     <div>
       <div id="spec-category" class="text-[10px] font-mono text-[#ff4b4b] tracking-widest uppercase"></div>
       <h2 id="spec-title" class="font-display text-lg font-semibold text-white mt-1 leading-snug"></h2>
@@ -443,47 +415,63 @@
           Show All
         </button>
       </div>
-      <div class="text-[10px] text-zinc-500 mb-2">Hover to lock &amp; identify, click any part to isolate &amp; zoom</div>
+      <div class="text-[10px] text-zinc-500 mb-2">Hover to identify, click any part to isolate &amp; zoom</div>
       <div id="subpart-list" class="flex-1 overflow-y-auto space-y-1 pr-1 text-[11px] font-mono"></div>
     </div>
   </aside>
 
+  <!-- First-Visit Subtle Interaction Hint (Auto-fades on first drag or click) -->
+  <div id="viewport-hint" class="fixed bottom-20 left-1/2 -translate-x-1/2 z-20 pointer-events-none text-[10px] font-mono tracking-wider text-zinc-400/80 whitespace-nowrap transition-opacity duration-500 hidden sm:block">
+    Drag to Orbit · Scroll to Zoom · Click Part to Isolate · Double-Click to Reset
+  </div>
+
   <!-- Bottom-Center Floating Control Dock -->
-  <footer class="hud-stagger fixed bottom-6 left-1/2 -translate-x-1/2 z-20 arch-panel rounded-2xl px-4 py-2.5 flex items-center gap-4 max-w-[95vw] overflow-x-auto">
+  <footer class="hud-stagger fixed bottom-4 md:bottom-6 left-1/2 -translate-x-1/2 z-20 arch-panel rounded-2xl px-3 md:px-4 py-2 md:py-2.5 flex items-center gap-3 md:gap-4 max-w-[95vw] overflow-x-auto">
     <div id="shader-toolbar" class="flex items-center gap-1 text-[11px] font-mono shrink-0"></div>
 
     <div class="w-[1px] h-4 bg-white/10 shrink-0"></div>
 
-    <div id="dock-explode-group" class="flex items-center gap-3 shrink-0">
+    <div id="dock-explode-group" class="flex items-center gap-2.5 md:gap-3 shrink-0">
       <div class="flex items-center bg-black/40 p-0.5 rounded-lg border border-white/[0.08] text-[10px] font-mono">
-        <button id="btn-mode-radial" data-action="explode-mode" data-mode="radial" class="px-2.5 py-1 rounded-md bg-white/12 text-white font-medium transition">RADIAL 3D</button>
-        <button id="btn-mode-linear" data-action="explode-mode" data-mode="linear" class="px-2.5 py-1 rounded-md text-zinc-500 hover:text-zinc-200 transition">LINEAR AXIS</button>
+        <button id="btn-mode-radial" data-action="explode-mode" data-mode="radial" class="px-2 md:px-2.5 py-1 rounded-md bg-white/12 text-white font-medium transition">RADIAL 3D</button>
+        <button id="btn-mode-linear" data-action="explode-mode" data-mode="linear" class="px-2 md:px-2.5 py-1 rounded-md text-zinc-500 hover:text-zinc-200 transition">LINEAR AXIS</button>
       </div>
 
-      <input id="explode-slider" type="range" min="0" max="100" value="0" class="arch-slider w-36" />
+      <input id="explode-slider" type="range" min="0" max="100" value="0" class="arch-slider w-24 md:w-36" />
       <span id="explode-percent" class="text-xs font-mono font-medium text-zinc-200 w-9 text-right">0%</span>
 
-      <div class="flex items-center gap-1 text-[10px] font-mono">
+      <div class="hidden sm:flex items-center gap-1 text-[10px] font-mono">
         <button data-action="explode-to" data-val="0" class="px-2 py-1 rounded-md bg-white/[0.04] hover:bg-white/10 text-zinc-400 hover:text-white transition">0%</button>
         <button id="btn-explode-preset" data-action="explode-to" data-val="65" class="px-2 py-1 rounded-md bg-[#ff4b4b]/20 hover:bg-[#ff4b4b]/35 text-[#ff8585] transition">65%</button>
       </div>
     </div>
   </footer>
 
-  <!-- Load config first, then boot Three.js ES module engine with cache busting -->
+  <!-- Load config first, hydrate contact modal & mobile drawer, then boot Three.js engine -->
   <script>
     (function bootStudio() {
       const bust = Date.now();
       const cfgScript = document.createElement('script');
       cfgScript.src = './config.js?t=' + bust;
       cfgScript.onload = () => {
+        initContactModal();
+        initMobileDrawer();
+
         const modScript = document.createElement('script');
         modScript.type = 'module';
         modScript.src = './app-engine.js?t=' + bust;
         document.body.appendChild(modScript);
       };
       document.body.appendChild(cfgScript);
-    })();
-  </script>
-</body>
-</html>
+
+      function initMobileDrawer() {
+        if (window.innerWidth < 768) {
+          const panel = document.getElementById('drawer-panel');
+          const btn = document.getElementById('btn-toggle-drawer');
+          if (panel) panel.classList.add('translate-x-[120%]', 'opacity-0', 'pointer-events-none');
+          if (btn) btn.className = 'px-2.5 py-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition flex items-center gap-1.5';
+        }
+      }
+
+      function initContactModal() {
+        const c = window.PortfolioConfig && window.PortfolioConfig.conta
