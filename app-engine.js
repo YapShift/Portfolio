@@ -1,10 +1,12 @@
 /**
- * YapShift Native Three.js 3D Workbench Engine (app-engine.js v32.1)
+ * YapShift Native Three.js 3D Workbench Engine (app-engine.js v32.2)
  * - X-Ray compatible Screen-Space Silhouette Mask Outline (zero interior bleed, zero hard-edge cracks)
  * - Anime.js-inspired 3D model kinetic choreography (staggered spring assembly, elastic wave explosion,
  *   spring hover micro-pop, subtle weightless levitation)
  * - Explosion controls strictly locked during Single-Part Focus Mode
  * - High-contrast dark-studio lighting & matte titanium tint for untextured white GLB meshes
+ * - Phase 1 Upgrades: Shader material cache (anti-leak), background tab pause, real GLB progress,
+ *   mobile DPR cap, and first-interaction hint dismissal
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -36,7 +38,8 @@ function easeOutBack(t, overshoot = 1.25) {
 class SilhouetteOutlineRenderer {
   constructor(renderer, cfg) {
     this.renderer = renderer;
-    const dpr = Math.min(window.devicePixelRatio || 1, cfg.renderer.maxPixelRatio);
+    const capDpr = window.innerWidth < 768 ? Math.min(cfg.renderer.maxPixelRatio, 1.5) : cfg.renderer.maxPixelRatio;
+    const dpr = Math.min(window.devicePixelRatio || 1, capDpr);
     const w = Math.max(1, Math.floor(window.innerWidth * dpr));
     const h = Math.max(1, Math.floor(window.innerHeight * dpr));
 
@@ -155,7 +158,6 @@ class SilhouetteOutlineRenderer {
     this.renderer.setClearAlpha(prevClearAlpha);
   }
 }
-
 
 /**
  * Anime.js UI Motion Choreography Helpers
@@ -308,6 +310,7 @@ const AnimeGridStage = {
   explodeT: 0, targetExplodeT: 0,
   shockwaves: [],
   lastFrame: 0,
+  isPaused: false,
 
   init() {
     const cfg = window.PortfolioConfig;
@@ -321,6 +324,9 @@ const AnimeGridStage = {
       this.mouse.tx = e.clientX;
       this.mouse.ty = e.clientY;
     }, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+      this.isPaused = document.hidden;
+    });
     requestAnimationFrame((t) => this.loop(t));
   },
 
@@ -350,6 +356,7 @@ const AnimeGridStage = {
 
   loop(now) {
     requestAnimationFrame((t) => this.loop(t));
+    if (this.isPaused) return;
     const bgCfg = window.PortfolioConfig.background;
     if (now - this.lastFrame < bgCfg.frameIntervalMs) return;
     this.lastFrame = now;
@@ -528,6 +535,13 @@ class ThreeStudioEngine {
     this.isDragging = false;
     this.pointerDownPos = { x: 0, y: 0 };
 
+    this.isPaused = false;
+    this.hasInteracted = false;
+    document.addEventListener('visibilitychange', () => {
+      this.isPaused = document.hidden;
+      if (!this.isPaused) this.clock.getDelta();
+    });
+
     this.raycaster = new THREE.Raycaster();
     this.pointerNDC = new THREE.Vector2();
 
@@ -551,7 +565,8 @@ class ThreeStudioEngine {
       preserveDrawingBuffer: false,
       powerPreference: 'high-performance'
     });
-    const dpr = Math.min(window.devicePixelRatio || 1, rCfg.maxPixelRatio);
+    const capDpr = window.innerWidth < 768 ? Math.min(rCfg.maxPixelRatio, 1.5) : rCfg.maxPixelRatio;
+    const dpr = Math.min(window.devicePixelRatio || 1, capDpr);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -606,7 +621,8 @@ class ThreeStudioEngine {
     });
 
     window.addEventListener('resize', () => {
-      const nextDpr = Math.min(window.devicePixelRatio || 1, rCfg.maxPixelRatio);
+      const nextCapDpr = window.innerWidth < 768 ? Math.min(rCfg.maxPixelRatio, 1.5) : rCfg.maxPixelRatio;
+      const nextDpr = Math.min(window.devicePixelRatio || 1, nextCapDpr);
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setPixelRatio(nextDpr);
@@ -653,6 +669,10 @@ class ThreeStudioEngine {
     const camCfg = window.PortfolioConfig.camera;
 
     dom.addEventListener('pointerdown', (e) => {
+      if (!this.hasInteracted) {
+        this.hasInteracted = true;
+        EventBus.emit('engine:first-interact');
+      }
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
       this.isDragging = true;
       this.container.classList.add('is-orbiting');
@@ -729,6 +749,7 @@ class ThreeStudioEngine {
     const ctx = {
       asset, ready: false, error: null, spinPivot: null,
       parts: [], meshToPartIdx: new Map(), originalMaterials: new Map(),
+      shaderCache: new Map(),
       collisionBadge: '', polys: 0, verts: 0,
       defaultCamPos: new THREE.Vector3(), defaultCamTarget: new THREE.Vector3(),
       baseCamDistance: 3.6, explodeVal: 0, shaderMode: 'rendered', lightDeg: 0,
@@ -781,7 +802,17 @@ class ThreeStudioEngine {
           this.activateLoadedContext(ctx);
         }
       },
-      undefined,
+      (xhr) => {
+        if (!xhr) return;
+        const percent = xhr.lengthComputable && xhr.total > 0
+          ? Math.min(99, Math.round((xhr.loaded / xhr.total) * 100))
+          : null;
+        EventBus.emit('engine:progress', {
+          id: asset.id,
+          percent,
+          loadedMB: (xhr.loaded / (1024 * 1024)).toFixed(1)
+        });
+      },
       (err) => {
         ctx.error = `GLB NOT FOUND: ${asset.modelUrl}`;
         console.error('[ThreeStudioEngine] Failed to load model:', asset.modelUrl, err);
@@ -1076,13 +1107,26 @@ class ThreeStudioEngine {
     const themeCfg = window.PortfolioConfig.theme;
     ctx.shaderMode = mode;
 
+    if (mode === 'rendered') {
+      ctx.parts.forEach(p => {
+        p.mesh.material = ctx.originalMaterials.get(p.mesh);
+      });
+      return;
+    }
+
+    let modeCache = ctx.shaderCache.get(mode);
+    if (!modeCache) {
+      modeCache = new Map();
+      ctx.shaderCache.set(mode, modeCache);
+    }
+
     ctx.parts.forEach(p => {
-      const orig = ctx.originalMaterials.get(p.mesh);
-      if (mode === 'rendered') {
-        p.mesh.material = orig;
+      if (modeCache.has(p.mesh)) {
+        p.mesh.material = modeCache.get(p.mesh);
         return;
       }
 
+      const orig = ctx.originalMaterials.get(p.mesh);
       const convertMat = (src) => {
         if (mode === 'clay') {
           return new THREE.MeshStandardMaterial({
@@ -1115,7 +1159,9 @@ class ThreeStudioEngine {
         return src;
       };
 
-      p.mesh.material = Array.isArray(orig) ? orig.map(convertMat) : convertMat(orig);
+      const built = Array.isArray(orig) ? orig.map(convertMat) : convertMat(orig);
+      modeCache.set(p.mesh, built);
+      p.mesh.material = built;
     });
   }
 
@@ -1263,6 +1309,7 @@ class ThreeStudioEngine {
 
   animate() {
     requestAnimationFrame(() => this.animate());
+    if (this.isPaused) return;
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.elapsedTime += dt;
     const now = performance.now();
@@ -1585,6 +1632,20 @@ const StudioUI = {
       document.getElementById('loading-spinner').classList.remove('hidden');
       document.getElementById('loading-text').textContent = `LOADING ${url || 'GLB MODEL'}`;
       document.getElementById('loading-overlay').classList.remove('opacity-0', 'pointer-events-none');
+    });
+
+    EventBus.on('engine:progress', ({ id, percent, loadedMB }) => {
+      if (id !== this.currentAssetId) return;
+      const el = document.getElementById('loading-text');
+      if (!el) return;
+      el.textContent = percent !== null
+        ? `LOADING MODEL · ${percent}%`
+        : `LOADING MODEL · ${loadedMB} MB`;
+    });
+
+    EventBus.on('engine:first-interact', () => {
+      const hint = document.getElementById('viewport-hint');
+      if (hint) hint.classList.add('opacity-0', 'pointer-events-none');
     });
 
     EventBus.on('engine:error', (msg) => {
