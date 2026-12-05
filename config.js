@@ -1,6 +1,6 @@
 /**
  * YapShift 3D Portfolio Studio — Centralized Configuration (config.js)
- * Native Three.js + GLB Engine · Silhouette Mask Outline & Kinetic 3D Motion (v32.0)
+ * Native Three.js + GLB Engine · Silhouette Mask Outline & Kinetic 3D Motion (v32.2)
  */
 window.PortfolioConfig = {
   brand: {
@@ -30,6 +30,20 @@ window.PortfolioConfig = {
     ],
     footerLeft: 'DESIGNED & MODELED BY YAPSHIFT',
     footerRight: 'SUSPENSION ASSEMBLY · STYLIZED ROCK 5-LOD'
+  },
+
+  // 个人定位、软件栈与联系方式（按需替换为你自己的真实信息）
+  contact: {
+    role: '3D Hard-Surface & Game Asset Modeler',
+    location: 'Malaysia · Open to Remote / Studio Roles',
+    bio: 'Focused on clean hard-surface topology, game-ready PBR pipelines, LOD optimization, and real-time WebGL inspection tools.',
+    software: ['Blender', 'Substance 3D Painter', 'Marmoset Toolbag', 'Three.js', 'glTF / PBR'],
+    email: 'your.email@example.com',
+    links: [
+      { label: 'ArtStation', url: 'https://www.artstation.com/' },
+      { label: 'GitHub', url: 'https://yapshift.github.io/Portfolio/' },
+      { label: 'Resume PDF', url: '' } // 填入简历路径如 './resume.pdf' 后会自动显示按钮
+    ]
   },
 
   renderer: {
@@ -70,20 +84,16 @@ window.PortfolioConfig = {
 
   // Anime.js-inspired 3D kinetic model dynamics
   modelMotion: {
-    // Subtle weightless idle levitation
     idleFloatEnabled: true,
     idleFloatAmplitude: 0.022,
     idleFloatSpeed: 1.5,
-    // Staggered spring assembly when model appears/switches
     assemblyEntranceEnabled: true,
     assemblyDurationMs: 820,
     assemblyStaggerSpanMs: 260,
     assemblyDropOffset: 0.22,
-    // Spring scale micro-pop on hovered part
     hoverPopScale: 1.028,
     hoverSpringStiffness: 260,
     hoverSpringDamping: 18,
-    // Staggered wave & elastic overshoot during preset explosion buttons
     explodeWaveStaggerMs: 180,
     explodeOvershoot: 1.25
   },
@@ -202,6 +212,14 @@ window.PortfolioConfig = {
       description:
         'Side-by-side comparison of 5 progressive decimation tiers (LOD0–LOD4), retaining crisp normal map bevels and silhouette accuracy down to ultra-low polycounts.',
       tags: ['5-Level LOD', 'Normal Baking', 'Stylized PBR'],
+      // 预留的 LOD 面数对比数据，后续可直接用于展示
+      lodStats: [
+        { level: 'LOD0', tris: '' },
+        { level: 'LOD1', tris: '' },
+        { level: 'LOD2', tris: '' },
+        { level: 'LOD3', tris: '' },
+        { level: 'LOD4', tris: '' }
+      ],
       workflow: [
         {
           step: '01',
