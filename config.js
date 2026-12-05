@@ -1,6 +1,6 @@
 /**
  * YapShift 3D Portfolio Studio — Centralized Configuration (config.js)
- * Native Three.js + GLB Engine · Silhouette Mask Outline & Kinetic 3D Motion (v32.2)
+ * Native Three.js + GLB Engine · Silhouette Mask, Kinetic 3D & Split-Screen Wipe (v33.0)
  */
 window.PortfolioConfig = {
   brand: {
@@ -25,7 +25,7 @@ window.PortfolioConfig = {
       {
         tag: '03 / ENGINE',
         title: 'Kinetic Three.js Studio',
-        desc: 'Screen-space silhouette mask outlines (X-Ray compatible), spring hover physics, and click-to-focus isolation.'
+        desc: 'Screen-space silhouette mask outlines (X-Ray compatible), real-time split-screen shader wipe, and click-to-focus isolation.'
       }
     ],
     footerLeft: 'DESIGNED & MODELED BY YAPSHIFT',
@@ -42,19 +42,27 @@ window.PortfolioConfig = {
     links: [
       { label: 'ArtStation', url: 'https://www.artstation.com/' },
       { label: 'GitHub', url: 'https://yapshift.github.io/Portfolio/' },
-      { label: 'Resume PDF', url: '' } // 填入简历路径如 './resume.pdf' 后会自动显示按钮
+      { label: 'Resume PDF', url: '' }
     ]
+  },
+
+  // Phase 2A: 实时分屏剖切与平滑渐变配置
+  splitWipe: {
+    defaultRatio: 0.5,
+    defaultLeftMode: 'rendered',
+    initialRightMode: 'wire',
+    autoSwitchToMode: 'clay',
+    autoSwitchDelayMs: 1400,
+    crossfadeDurationMs: 750
   },
 
   renderer: {
     maxPixelRatio: 2,
-    // Balanced dark-studio contrast so untextured models never blow out to pure white
     exposure: 0.86,
     envIntensity: 0.52,
     keyLightIntensity: 0.85,
     rimLightIntensity: 0.55,
     hemiLightIntensity: 0.22,
-    // Automatically tint untextured pure-white (#ffffff) GLB meshes to matte titanium grey (set null to disable)
     untexturedTintHex: '#9aa0aa',
     untexturedRoughness: 0.56,
     untexturedMetalness: 0.14,
@@ -68,7 +76,6 @@ window.PortfolioConfig = {
     accentHex: '#ff4b4b',
     accentRGB: '255, 75, 75',
     wireframeColor: 0xff4b4b,
-    // Sculptural slate-grey clay for crisp bevel contrast
     clayColor: 0x8c919b,
     clayRoughness: 0.62,
     clayMetalness: 0.12,
@@ -82,7 +89,6 @@ window.PortfolioConfig = {
     ]
   },
 
-  // Anime.js-inspired 3D kinetic model dynamics
   modelMotion: {
     idleFloatEnabled: true,
     idleFloatAmplitude: 0.022,
@@ -162,7 +168,6 @@ window.PortfolioConfig = {
   },
 
   interaction: {
-    // Screen-space silhouette mask outline (100% X-Ray compatible, zero interior bleed)
     hoverOutlineColor: 0xff4b4b,
     hoverOutlinePx: 1.6,
     hoverOutlineOpacity: 0.95,
@@ -212,7 +217,6 @@ window.PortfolioConfig = {
       description:
         'Side-by-side comparison of 5 progressive decimation tiers (LOD0–LOD4), retaining crisp normal map bevels and silhouette accuracy down to ultra-low polycounts.',
       tags: ['5-Level LOD', 'Normal Baking', 'Stylized PBR'],
-      // 预留的 LOD 面数对比数据，后续可直接用于展示
       lodStats: [
         { level: 'LOD0', tris: '' },
         { level: 'LOD1', tris: '' },
