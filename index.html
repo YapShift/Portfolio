@@ -142,55 +142,41 @@
       color: #ffffff;
     }
 
-    /* CAD Part-Name Callout */
-    #yapshift-cursor-hud {
-      position: fixed;
-      top: 0;
-      left: 0;
-      z-index: 9999;
-      pointer-events: none;
-      will-change: transform, opacity;
-      transition: opacity 0.14s ease;
-    }
-    .cursor-callout {
+    /* Phase 2B: CAD Leader Callout Badges */
+    .cad-callout-badge {
       position: absolute;
       top: 0;
-      left: 16px;
-      transform: translateY(-50%) translateX(-6px);
-      display: flex;
+      left: 0;
+      background: rgba(12, 12, 16, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+      border-radius: 5px;
+      padding: 3px 8px;
+      display: inline-flex;
       align-items: center;
-      opacity: 0;
-      transition: opacity 0.14s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    #yapshift-cursor-hud.is-part-lock .cursor-callout {
-      opacity: 1;
-      transform: translateY(-50%) translateX(0);
-    }
-    #yapshift-cursor-hud.flip-left .cursor-callout {
-      left: auto;
-      right: 16px;
-      flex-direction: row-reverse;
-      transform: translateY(-50%) translateX(6px);
-    }
-    #yapshift-cursor-hud.is-part-lock.flip-left .cursor-callout {
-      transform: translateY(-50%) translateX(0);
-    }
-    .cursor-leader-line {
-      width: 18px;
-      height: 1px;
-      background: linear-gradient(90deg, var(--accent), rgba(255, 75, 75, 0.45));
-      flex-shrink: 0;
-    }
-    .cursor-badge {
-      background: rgba(12, 12, 16, 0.94);
-      border: 1px solid rgba(255, 75, 75, 0.65);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.68);
-      border-radius: 6px;
-      padding: 4px 10px;
-      display: flex;
-      align-items: center;
-      gap: 7px;
+      gap: 6px;
       white-space: nowrap;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      color: #d4d4d8;
+      will-change: transform;
+      transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+    }
+    .cad-callout-badge .cad-idx {
+      color: #ff4b4b;
+      font-weight: 600;
+    }
+    .cad-callout-badge .cad-name {
+      max-width: 140px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .cad-callout-badge:hover,
+    .cad-callout-badge.is-active {
+      background: rgba(20, 14, 16, 0.96);
+      border-color: rgba(255, 75, 75, 0.85);
+      color: #ffffff;
+      z-index: 5;
     }
 
     ::-webkit-scrollbar { width: 3px; }
@@ -205,12 +191,9 @@
   <!-- Native Fullscreen Three.js WebGL Viewport -->
   <div id="webgl-viewport" class="fixed inset-0 w-full h-full z-10"></div>
 
-  <!-- =========================================================
-       Phase 2A: Real-Time Split-Screen Wipe Overlay
-       ========================================================= -->
+  <!-- Phase 2A: Real-Time Split-Screen Wipe Overlay -->
   <div id="split-wipe-overlay" class="hidden fixed inset-0 z-[15] pointer-events-none">
     <div id="split-wipe-line" class="absolute top-0 bottom-0 w-[1px] bg-gradient-to-b from-transparent via-[#ff4b4b]/80 to-transparent" style="left: 50%;">
-      <!-- Top Left / Right Independent Shader Selectors -->
       <div class="absolute top-20 left-1/2 -translate-x-1/2 flex items-center gap-3 pointer-events-auto">
         <div class="relative">
           <button id="split-label-left" data-action="split-open-menu" data-side="left" class="arch-panel px-2.5 py-1 rounded-full text-[10px] font-mono text-zinc-200 hover:text-white transition whitespace-nowrap flex items-center gap-1">
@@ -226,22 +209,16 @@
         </div>
       </div>
 
-      <!-- Center Drag Handle -->
       <div id="split-wipe-handle" style="touch-action: none;" class="pointer-events-auto absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-[#0b0b0e]/90 border border-[#ff4b4b]/80 shadow-[0_0_20px_rgba(255,75,75,0.35)] flex items-center justify-center text-[11px] font-mono text-white cursor-ew-resize hover:scale-110 transition-transform">
         ◂▸
       </div>
     </div>
   </div>
 
-  <!-- CAD Part-Name Callout -->
-  <div id="yapshift-cursor-hud" class="opacity-0" style="transform: translate3d(-9999px, -9999px, 0);">
-    <div class="cursor-callout">
-      <div class="cursor-leader-line"></div>
-      <div class="cursor-badge font-mono text-[11px]">
-        <span id="cursor-part-idx" class="text-[#ff4b4b] font-semibold"></span>
-        <span id="cursor-part-name" class="text-zinc-100 font-medium"></span>
-      </div>
-    </div>
+  <!-- Phase 2B: CAD Dynamic Leader Lines & Callout Badges -->
+  <div id="cad-leader-overlay" class="fixed inset-0 z-[16] pointer-events-none">
+    <svg id="cad-leader-svg" class="w-full h-full"></svg>
+    <div id="cad-leader-labels" class="absolute inset-0"></div>
   </div>
 
   <!-- Floating top-center exit bar during single-part focus -->
@@ -450,6 +427,12 @@
       <span>SPLIT</span>
     </button>
 
+    <!-- CAD Callouts Toggle -->
+    <button id="btn-toggle-callouts" data-action="toggle-callouts" class="px-2.5 py-1 rounded-lg text-[11px] font-mono text-zinc-400 hover:text-white hover:bg-white/[0.06] border border-transparent transition flex items-center gap-1.5 shrink-0" title="Toggle All CAD Part Leader Callouts">
+      <span>◫</span>
+      <span>CALLOUTS</span>
+    </button>
+
     <div class="w-[1px] h-4 bg-white/10 shrink-0"></div>
 
     <div id="dock-explode-group" class="flex items-center gap-2.5 md:gap-3 shrink-0">
@@ -469,8 +452,8 @@
   </footer>
 
   <!-- 标准顺序加载：先同步加载 config.js，再加载 ES Module 引擎 -->
-  <script src="./config.js?v=33.0"></script>
-  <script type="module" src="./app-engine.js?v=33.0"></script>
+  <script src="./config.js?v=33.1"></script>
+  <script type="module" src="./app-engine.js?v=33.1"></script>
 
   <script>
     window.addEventListener('DOMContentLoaded', () => {
