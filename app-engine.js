@@ -1,9 +1,10 @@
 /**
- * YapShift Native Three.js 3D Workbench Engine (app-engine.js v33.1)
+ * YapShift Native Three.js 3D Workbench Engine (app-engine.js v33.2)
  * - Phase 1: Shader material cache (anti-leak), background tab pause, real GLB progress, mobile DPR cap
  * - Phase 2A: Real-time Split-Screen Wipe (setScissor dual-pass), independent L/R shader selection,
  *   and offscreen WebGLRenderTarget crossfade (Wireframe -> Clay auto-transition & manual smooth blends)
- * - Phase 2B: CAD Dynamic Leader Lines (3D-anchored 45° hover callout + anti-overlap full CALLOUTS mode)
+ * - Phase 2B (v33.2): Safe-zone clamped CAD Leader Lines (Top-12 volume priority, tight model framing,
+ *   zero UI panel overlap, clean part names)
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -252,9 +253,10 @@ class SilhouetteOutlineRenderer {
 }
 
 /**
- * Phase 2B: CAD Dynamic Leader Lines & Anti-Overlap Callout System
+ * Phase 2B (v33.2): Safe-Zone Clamped CAD Dynamic Leader Lines & Callout System
  * - Hover Mode: 3D-anchored 45° leader line to floating badge
- * - All Callouts Mode: Left/Right column split + Y-sort + 1D relaxation + ±24px hysteresis + drawer avoidance
+ * - All Callouts Mode: Tight model-framed L/R columns strictly inside central safe zone,
+ *   capped at Top 6 major parts per side by volume (12 max) for clean industrial blueprint clarity
  */
 const CADLeaderOverlay = {
   svg: null,
@@ -269,6 +271,10 @@ const CADLeaderOverlay = {
   init() {
     this.svg = document.getElementById('cad-leader-svg');
     this.labelsRoot = document.getElementById('cad-leader-labels');
+  },
+
+  cleanPartName(raw) {
+    return String(raw || '').replace(/\s+0$/, '').trim();
   },
 
   setAllCallouts(enabled) {
@@ -295,10 +301,10 @@ const CADLeaderOverlay = {
       line.setAttribute('stroke-linejoin', 'round');
 
       const dot = document.createElementNS(this.svgNS, 'circle');
-      dot.setAttribute('r', '2.5');
+      dot.setAttribute('r', '2.4');
 
       const ring = document.createElementNS(this.svgNS, 'circle');
-      ring.setAttribute('r', '5.5');
+      ring.setAttribute('r', '5.2');
       ring.setAttribute('fill', 'none');
       ring.setAttribute('stroke-width', '0.8');
 
@@ -307,12 +313,13 @@ const CADLeaderOverlay = {
       g.appendChild(dot);
       this.svg.appendChild(g);
 
+      const cleanName = this.cleanPartName(p.name);
       const badge = document.createElement('button');
       badge.type = 'button';
       badge.dataset.action = 'isolate-part';
       badge.dataset.idx = String(idx);
       badge.className = 'cad-callout-badge pointer-events-auto hidden';
-      badge.innerHTML = `<span class="cad-idx">#${String(idx + 1).padStart(2, '0')}</span><span class="cad-name">${p.name}</span>`;
+      badge.innerHTML = `<span class="cad-idx">#${String(idx + 1).padStart(2, '0')}</span><span class="cad-name">${cleanName}</span>`;
       this.labelsRoot.appendChild(badge);
 
       this.pool.push({ idx, g, line, dot, ring, badge, smoothY: null });
@@ -353,7 +360,7 @@ const CADLeaderOverlay = {
   projectPart(part, camera, w, h) {
     this.tmpVec.copy(part.localBoxCenter).applyMatrix4(part.mesh.matrixWorld);
     this.tmpVec.project(camera);
-    if (this.tmpVec.z > 1) return null; // behind camera
+    if (this.tmpVec.z > 1) return null;
     return {
       sx: (this.tmpVec.x * 0.5 + 0.5) * w,
       sy: (-this.tmpVec.y * 0.5 + 0.5) * h
@@ -375,6 +382,11 @@ const CADLeaderOverlay = {
     const h = window.innerHeight;
     const hoveredIdx = ctx.hoveredPartIdx;
 
+    // Central safe zone boundaries (strictly avoiding Left Assets card & Right SPECS drawer)
+    const safeLeft = w >= 768 ? 296 : 16;
+    const safeRight = (drawerOpen && w >= 768) ? (w - 360) : (w - 20);
+    const badgeBudgetW = 168; // max width of a callout badge
+
     // Mode 1: Single Hover 45° CAD Leader Line (default when CALLOUTS is OFF)
     if (!this.calloutsEnabled) {
       this.hideAll();
@@ -385,17 +397,17 @@ const CADLeaderOverlay = {
       const proj = this.projectPart(part, camera, w, h);
       if (!proj) return;
 
-      const rightSafeLimit = drawerOpen && w >= 768 ? w - 360 : w - 40;
-      const goLeft = proj.sx > Math.min(w * 0.55, rightSafeLimit - 180);
-      const dx = goLeft ? -28 : 28;
-      const dy = proj.sy < 120 ? 24 : -24;
+      const goLeft = proj.sx > safeRight - badgeBudgetW - 56;
+      const dx = goLeft ? -26 : 26;
+      const dy = proj.sy < 120 ? 22 : -22;
       const elbowX = proj.sx + dx;
       const elbowY = proj.sy + dy;
-      const endX = elbowX + (goLeft ? -36 : 36);
+      const endX = elbowX + (goLeft ? -32 : 32);
 
       item.g.style.display = 'block';
       item.line.setAttribute('points', `${proj.sx.toFixed(1)},${proj.sy.toFixed(1)} ${elbowX.toFixed(1)},${elbowY.toFixed(1)} ${endX.toFixed(1)},${elbowY.toFixed(1)}`);
       item.line.setAttribute('stroke', 'rgba(255, 75, 75, 0.92)');
+      item.line.setAttribute('stroke-width', '1.15');
       item.dot.setAttribute('cx', proj.sx.toFixed(1));
       item.dot.setAttribute('cy', proj.sy.toFixed(1));
       item.dot.setAttribute('fill', '#ff4b4b');
@@ -411,27 +423,29 @@ const CADLeaderOverlay = {
       return;
     }
 
-    // Mode 2: Full Exploded View Anti-Overlap Callouts
+    // Mode 2: Full Callouts (Tight Model-Framed Top-12 Major Parts, Zero Overlap with Panels)
     this.tmpCenter.set(0, 0, 0).applyMatrix4(ctx.spinPivot.matrixWorld).project(camera);
     const centerX = (this.tmpCenter.x * 0.5 + 0.5) * w;
 
-    const minY = 92;
-    const maxY = h - 104;
-    const minGap = 28;
-    const maxPerSide = Math.max(4, Math.floor((maxY - minY) / minGap));
-
-    const leftColX = w >= 1024 ? 292 : (w >= 768 ? 268 : 16);
-    const rightColX = (drawerOpen && w >= 768) ? (w - 356) : (w - 28);
+    const minY = 104;
+    const maxY = h - 118;
+    const minGap = 34;
+    const maxPerSide = Math.min(6, Math.max(3, Math.floor((maxY - minY) / minGap)));
 
     const leftItems = [];
     const rightItems = [];
     const hysteresis = 24;
+    let modelMinX = centerX;
+    let modelMaxX = centerX;
 
     for (let i = 0; i < ctx.parts.length; i++) {
       const part = ctx.parts[i];
       if (!part.mesh.visible) continue;
       const proj = this.projectPart(part, camera, w, h);
       if (!proj) continue;
+
+      if (proj.sx < modelMinX) modelMinX = proj.sx;
+      if (proj.sx > modelMaxX) modelMaxX = proj.sx;
 
       let side = part.lastSide;
       if (!side) {
@@ -448,7 +462,13 @@ const CADLeaderOverlay = {
       else rightItems.push(entry);
     }
 
-    // Cap per-side labels by part volume if too many parts
+    // Compute tight left/right leader endpoints clamped strictly inside [safeLeft + badgeW, safeRight - badgeW]
+    const minLeftLineX = safeLeft + badgeBudgetW;
+    const maxRightLineX = safeRight - badgeBudgetW;
+    const leftLineX = Math.max(minLeftLineX, Math.min(centerX - 70, modelMinX - 52));
+    const rightLineX = Math.min(maxRightLineX, Math.max(centerX + 70, modelMaxX + 52));
+
+    // Keep only Top major parts per side by volume (always prioritizing hovered part)
     const capColumn = (arr) => {
       if (arr.length <= maxPerSide) return arr;
       arr.sort((a, b) => (b.idx === hoveredIdx ? 1e9 : b.volume) - (a.idx === hoveredIdx ? 1e9 : a.volume));
@@ -464,26 +484,27 @@ const CADLeaderOverlay = {
     this.hideAll();
 
     const drawSide = (entries, isLeft) => {
-      const colX = isLeft ? leftColX : rightColX;
+      const lineX = isLeft ? leftLineX : rightLineX;
       for (let i = 0; i < entries.length; i++) {
         const e = entries[i];
         const item = this.pool[e.idx];
         if (!item) continue;
 
-        item.smoothY = item.smoothY === null ? e.targetY : item.smoothY + (e.targetY - item.smoothY) * 0.25;
+        item.smoothY = item.smoothY === null ? e.targetY : item.smoothY + (e.targetY - item.smoothY) * 0.24;
         const ly = item.smoothY;
         const isHot = hoveredIdx === e.idx;
 
-        const elbowX = isLeft ? Math.min(e.sx - 18, colX + 24) : Math.max(e.sx + 18, colX - 24);
+        const stub = 18;
+        const elbowX = isLeft ? Math.min(e.sx - 12, lineX + stub) : Math.max(e.sx + 12, lineX - stub);
 
         item.g.style.display = 'block';
-        item.line.setAttribute('points', `${e.sx.toFixed(1)},${e.sy.toFixed(1)} ${elbowX.toFixed(1)},${ly.toFixed(1)} ${colX.toFixed(1)},${ly.toFixed(1)}`);
+        item.line.setAttribute('points', `${e.sx.toFixed(1)},${e.sy.toFixed(1)} ${elbowX.toFixed(1)},${ly.toFixed(1)} ${lineX.toFixed(1)},${ly.toFixed(1)}`);
         item.line.setAttribute('stroke', isHot ? 'rgba(255, 75, 75, 0.95)' : 'rgba(244, 244, 245, 0.28)');
         item.line.setAttribute('stroke-width', isHot ? '1.3' : '0.9');
 
         item.dot.setAttribute('cx', e.sx.toFixed(1));
         item.dot.setAttribute('cy', e.sy.toFixed(1));
-        item.dot.setAttribute('fill', isHot ? '#ff4b4b' : 'rgba(244, 244, 245, 0.7)');
+        item.dot.setAttribute('fill', isHot ? '#ff4b4b' : 'rgba(244, 244, 245, 0.72)');
 
         item.ring.setAttribute('cx', e.sx.toFixed(1));
         item.ring.setAttribute('cy', e.sy.toFixed(1));
@@ -492,8 +513,8 @@ const CADLeaderOverlay = {
         item.badge.classList.remove('hidden');
         item.badge.classList.toggle('is-active', isHot);
         item.badge.style.transform = isLeft
-          ? `translate3d(${(colX - 4).toFixed(1)}px, ${ly.toFixed(1)}px, 0) translate(-100%, -50%)`
-          : `translate3d(${(colX + 4).toFixed(1)}px, ${ly.toFixed(1)}px, 0) translate(0%, -50%)`;
+          ? `translate3d(${(lineX - 5).toFixed(1)}px, ${ly.toFixed(1)}px, 0) translate(-100%, -50%)`
+          : `translate3d(${(lineX + 5).toFixed(1)}px, ${ly.toFixed(1)}px, 0) translate(0%, -50%)`;
       }
     };
 
@@ -1036,7 +1057,6 @@ class ThreeStudioEngine {
           p.hoverSpringVel = 0.0;
           p.explodeProgress = 0.0;
 
-          // Precompute local geometry bounding-box center & volume for ultra-fast CAD leader projection
           if (p.mesh.geometry) {
             if (!p.mesh.geometry.boundingBox) p.mesh.geometry.computeBoundingBox();
             const bb = p.mesh.geometry.boundingBox;
@@ -1746,10 +1766,8 @@ class ThreeStudioEngine {
 
     this.controls.update();
 
-    // 1. Render main 3D scene
     this.renderCurrentFrame(ctx, window.innerWidth, window.innerHeight, now);
 
-    // 2. Render X-Ray compatible silhouette outline
     if (ctx && ctx.ready && ctx.focusedPartIdx === null && ctx.hoveredPartIdx !== null) {
       const hoveredPart = ctx.parts[ctx.hoveredPartIdx];
       if (hoveredPart) {
@@ -1757,7 +1775,6 @@ class ThreeStudioEngine {
       }
     }
 
-    // 3. Update 3D-anchored CAD leader lines & callout badges
     CADLeaderOverlay.update(ctx, this.camera, StudioUI.drawerOpen);
   }
 }
@@ -1942,7 +1959,7 @@ const StudioUI = {
     if (!bar || !label) return;
 
     if (ctx && ctx.focusedPartIdx !== null && ctx.parts[ctx.focusedPartIdx]) {
-      label.textContent = `FOCUSED: ${ctx.parts[ctx.focusedPartIdx].name}`;
+      label.textContent = `FOCUSED: ${CADLeaderOverlay.cleanPartName(ctx.parts[ctx.focusedPartIdx].name)}`;
       bar.classList.remove('opacity-0', 'pointer-events-none', '-translate-y-2');
     } else {
       bar.classList.add('opacity-0', 'pointer-events-none', '-translate-y-2');
@@ -2036,9 +2053,10 @@ const StudioUI = {
 
     listEl.innerHTML = ctx.parts.map((p, idx) => {
       const isSelected = ctx.focusedPartIdx === idx;
+      const cleanName = CADLeaderOverlay.cleanPartName(p.name);
       return `
         <button data-action="isolate-part" data-idx="${idx}" class="part-row w-full text-left flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white/[0.025] border border-white/[0.05] hover:border-[#ff4b4b]/60 hover:bg-white/[0.06] text-zinc-300 ${isSelected ? 'isolated' : ''}">
-          <span class="truncate max-w-[210px] pointer-events-none"><b class="text-zinc-500 mr-1.5">${String(idx + 1).padStart(2, '0')}</b>${p.name}</span>
+          <span class="truncate max-w-[210px] pointer-events-none"><b class="text-zinc-500 mr-1.5">${String(idx + 1).padStart(2, '0')}</b>${cleanName}</span>
           <span class="text-[9px] font-mono uppercase pointer-events-none ${isSelected ? 'text-[#ff4b4b]' : 'text-zinc-600'}">${isSelected ? 'FOCUSED' : 'ISOLATE'}</span>
         </button>`;
     }).join('');
@@ -2221,7 +2239,6 @@ const StudioUI = {
       });
     }
 
-    // Sync hover from CAD callout badges back to 3D silhouette & sidebar
     const cadLabels = document.getElementById('cad-leader-labels');
     if (cadLabels) {
       cadLabels.addEventListener('mouseover', (e) => {
